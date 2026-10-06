@@ -62,20 +62,15 @@ flowchart TD
 
 ## 📁 Repository Structure
 
-| File | Description |
+All engine components, neural network models, MCTS search algorithms, and training loops have been completely consolidated into the **self-contained Jupyter Notebook** for interactive exploration and GPU execution:
+
+| File / Folder | Description |
 | :--- | :--- |
-| [`Chess_AlphaZero_GPU.ipynb`](file:///home/suraj-kumar/Desktop/Chess_RL/Chess_AlphaZero_GPU.ipynb) | **Complete interactive Jupyter Notebook** with GPU auto-detection, ResNet model, MCTS, self-play, training, and human vs. AI play. |
-| [`chess_engine.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_engine.py) | Pure-Python chess rules engine. Precomputed ray tables, legal move generation, attack detection, FEN parsing, and perft validation. |
-| [`encoding.py`](file:///home/suraj-kumar/Desktop/Chess_RL/encoding.py) | 18-plane $8 \times 8$ board state representation and 4,168-action indexing (4,096 standard + 72 under-promotions). |
-| [`mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/mcts.py) | AlphaZero Monte Carlo Tree Search engine with PUCT selection, Dirichlet noise, and zero-sum value backup. |
-| [`network.py`](file:///home/suraj-kumar/Desktop/Chess_RL/network.py) | Pure-NumPy policy/value network with hand-derived analytical backpropagation and Adam optimizer (zero dependencies). |
-| [`selfplay.py`](file:///home/suraj-kumar/Desktop/Chess_RL/selfplay.py) | Self-play game runner with temperature-based move sampling and replay buffer batch creation. |
-| [`players.py`](file:///home/suraj-kumar/Desktop/Chess_RL/players.py) | Baseline players (`random_player`, `greedy_player`, `net_player`), match simulation, and win-rate evaluation. |
-| [`train.py`](file:///home/suraj-kumar/Desktop/Chess_RL/train.py) | Standalone CLI training loop with checkpoint persistence and evaluation rounds. |
-| [`test_encoding.py`](file:///home/suraj-kumar/Desktop/Chess_RL/test_encoding.py) | Unit tests verifying move roundtrips, canonical color-mirror symmetries, and masked softmax. |
-| [`test_network.py`](file:///home/suraj-kumar/Desktop/Chess_RL/test_network.py) | Finite-difference numerical gradient checks, overfitting smoke tests, and parameter save/load tests. |
-| [`test_mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/test_mcts.py) | Tactical unit tests: Mate-in-one puzzle solver (`a1a8#`) and blunder avoidance (`g8h8`). |
+| [`Chess_AlphaZero_GPU.ipynb`](file:///home/suraj-kumar/Desktop/Chess_RL/Chess_AlphaZero_GPU.ipynb) | **Master Interactive Notebook**: Contains the pure Python chess engine, 18-plane canonical encoder, PyTorch ResNet with GPU acceleration, MCTS search, self-play data generator, training loop, and interactive play. |
 | [`requirements.txt`](file:///home/suraj-kumar/Desktop/Chess_RL/requirements.txt) | Environment dependencies (`numpy`, `torch`, `jupyter`, `ipykernel`, `notebook`). |
+| [`.venv/`](file:///home/suraj-kumar/Desktop/Chess_RL/.venv/) | Virtual environment containing the Python 3.12 interpreter, NumPy, and registered `chess_rl` Jupyter kernel. |
+| [`.vscode/settings.json`](file:///home/suraj-kumar/Desktop/Chess_RL/.vscode/settings.json) | Workspace configuration ensuring VS Code / Antigravity automatically selects `.venv` as the default interpreter. |
+| [`checkpoints/`](file:///home/suraj-kumar/Desktop/Chess_RL/checkpoints/) | Directory where trained neural network weights (`model_iter_*.pt` or `*.npz`) are automatically saved. |
 
 ---
 
@@ -133,51 +128,36 @@ python -m ipykernel install --user --name=chess_rl --display-name "Python (Chess
    jupyter notebook Chess_AlphaZero_GPU.ipynb
    ```
 
-### Option B: CLI Training Script
+### Interactive Notebook Execution
 
-Run the standalone command-line training pipeline:
+1. **In VS Code / Antigravity IDE**:
+   - Open [`Chess_AlphaZero_GPU.ipynb`](file:///home/suraj-kumar/Desktop/Chess_RL/Chess_AlphaZero_GPU.ipynb).
+   - In the top-right kernel selector, choose **Python (.venv - Chess RL)** (or enter path: `.venv/bin/python`).
+   - Run the cells sequentially:
+     - **Cell 1**: Hardware check & GPU auto-detection.
+     - **Cell 2**: Chess rules engine.
+     - **Cell 3**: 18-plane canonical encoding & action masking.
+     - **Cell 4**: Neural network initialization (`ChessResNet` on GPU).
+     - **Cell 5**: MCTS search with tactical mate-in-one verification.
+     - **Cell 6**: Self-play game generation & batch tensor preparation.
+     - **Cell 7**: Baseline bot definitions & benchmark matches.
+     - **Cell 8**: Interactive AlphaZero training loop with live progress tracking.
+     - **Cell 9**: Interactive Human vs. AI chess board.
 
-```bash
-# Quick default run (small parameters for fast iteration)
-python train.py --iters 20 --games 6 --sims 30 --batch 64
-
-# Heavy training utilizing larger network and deeper search
-python train.py --iters 50 --games 10 --sims 50 --hidden 256 --batch 128 --steps 100
-
-# Resume training from a previous checkpoint
-python train.py --resume checkpoints/latest.npz
-```
-
-#### Command-Line Arguments:
-- `--iters`: Number of training iterations (default: `20`).
-- `--games`: Number of self-play games collected per iteration (default: `6`).
-- `--sims`: Number of MCTS simulations per move (default: `30`).
-- `--max-plies`: Maximum half-moves before adjudicating game (default: `150`).
-- `--steps`: Minibatch gradient descent steps per iteration (default: `100`).
-- `--batch`: Batch size for optimizer (default: `64`).
-- `--lr`: Learning rate for Adam optimizer (default: `0.001`).
-- `--buffer`: Replay buffer capacity in positions (default: `20000`).
-- `--eval-every`: Frequency of evaluation matches vs baselines (default: `5`).
-- `--out`: Checkpoint output directory (default: `checkpoints`).
+2. **Via Jupyter Browser Interface**:
+   ```bash
+   jupyter notebook Chess_AlphaZero_GPU.ipynb
+   ```
 
 ---
 
-## 🧪 Running Unit Tests
+## 🧪 Built-in Verification & Tactical Puzzles
 
-The test suite thoroughly verifies all engine logic, state representations, analytical gradients, and search heuristics:
-
-```bash
-# 1. Test canonical state encoding, symmetry, and move indexing
-python test_encoding.py
-
-# 2. Test analytical gradients via numerical finite-difference gradient checking
-python test_network.py
-
-# 3. Test tactical MCTS puzzles (mate-in-one detection and blunder avoidance)
-python test_mcts.py
-```
-
-All tests execute in just a few seconds and output `ALL PASSED`.
+All verification tests are embedded directly within the notebook cells:
+- **Move Generation & FEN Test (Cell 2)**: Verifies 20 opening moves and rules legality.
+- **Roundtrip & Symmetry Test (Cell 3)**: Checks $18 \times 8 \times 8$ tensor dimensions and color-flip symmetry.
+- **Tactical MCTS Puzzle (Cell 5)**: Solves the classic back-rank mate-in-one (`a1a8#`) and verifies blunder avoidance (`g8h8`).
+- **Baseline Evaluation (Cell 7)**: Pits the greedy material bot against the random bot.
 
 ---
 
