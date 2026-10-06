@@ -1,0 +1,12 @@
+# Core Scientific Computing
+numpy>=1.24.0
+
+# Deep Learning with GPU Acceleration (CUDA)
+# Install via PyTorch index for CUDA 12.4+ (RTX 5050 / RTX 40/30/20 series):
+# pip install torch --index-url https://download.pytorch.org/whl/cu124
+torch>=2.2.0
+
+# Jupyter Notebook & Interactive Computing
+ipykernel>=6.29.0
+notebook>=7.1.0
+jupyterlab>=4.1.0
