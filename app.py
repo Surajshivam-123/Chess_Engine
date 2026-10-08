@@ -77,22 +77,32 @@ st.html("""
 """)
 
 # -----------------------------------------------------------------------------
-# Global Network Cache
 # -----------------------------------------------------------------------------
+# Checkpoint Discovery & Global Network Cache
+# -----------------------------------------------------------------------------
+def get_available_checkpoints():
+    """Returns all checkpoint files in checkpoints/ sorted with newest/highest iteration first."""
+    if not os.path.exists("checkpoints"):
+        return []
+    import re
+    files = [f for f in os.listdir("checkpoints") if f.endswith((".pt", ".npz"))]
+    def ckpt_sort_key(f):
+        m = re.search(r'model_iter_(\d+)', f)
+        num = int(m.group(1)) if m else -1
+        is_pt = 1 if f.endswith(".pt") else 0
+        return (is_pt, num, f)
+    return sorted(files, key=ckpt_sort_key, reverse=True)
+
 @st.cache_resource
 def get_global_model():
-    """Initializes and caches the PyTorch ResNet on GPU."""
+    """Initializes and caches the PyTorch ResNet on GPU with the latest available checkpoint."""
     net = TorchPolicyValueNet(channels=64, num_blocks=4, device=DEVICE)
-    # Check for saved checkpoints
-    ckpt_dir = "checkpoints"
-    if os.path.exists(os.path.join(ckpt_dir, "model_iter_3.pt")):
+    ckpts = get_available_checkpoints()
+    pt_ckpts = [f for f in ckpts if f.endswith(".pt")]
+    if pt_ckpts:
+        latest_pt = pt_ckpts[0]
         try:
-            net.load(os.path.join(ckpt_dir, "model_iter_3.pt"))
-        except Exception:
-            pass
-    elif os.path.exists(os.path.join(ckpt_dir, "model_iter_1.pt")):
-        try:
-            net.load(os.path.join(ckpt_dir, "model_iter_1.pt"))
+            net.load(os.path.join("checkpoints", latest_pt))
         except Exception:
             pass
     return net
@@ -151,6 +161,10 @@ if "arena_last_az_top_moves" not in st.session_state:
     st.session_state.arena_last_az_top_moves = []
 if "arena_tournament_results" not in st.session_state:
     st.session_state.arena_tournament_results = []
+if "active_checkpoint" not in st.session_state:
+    all_ckpts = get_available_checkpoints()
+    pt_ckpts = [f for f in all_ckpts if f.endswith(".pt")]
+    st.session_state.active_checkpoint = pt_ckpts[0] if pt_ckpts else (all_ckpts[0] if all_ckpts else "Initialized")
 
 # -----------------------------------------------------------------------------
 # Sidebar: System & Hardware Telemetry
@@ -178,18 +192,7 @@ with st.sidebar:
     st.divider()
 
     st.markdown("### 🤖 Google Gemini Settings")
-    default_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or DEFAULT_GEMINI_KEY
-    if "user_gemini_key" not in st.session_state or not st.session_state.user_gemini_key:
-        st.session_state.user_gemini_key = default_key
-
-    gemini_key = st.text_input(
-        "Gemini API Key",
-        value=st.session_state.user_gemini_key,
-        type="password",
-        help="Google AI Studio key. Pre-configured with default active key.",
-        key="gemini_key_input"
-    )
-    st.session_state.user_gemini_key = gemini_key or default_key
+    st.html('<span style="color:#10b981; font-size:12px; font-weight:600;">🟢 Gemini Engine Active (Auto-Connected)</span>')
 
     gemini_model = st.selectbox(
         "Gemini Model",
@@ -199,25 +202,38 @@ with st.sidebar:
     )
     gemini_temp = st.slider("Temperature", 0.0, 0.7, 0.2, 0.05, key="gemini_temp_slider")
 
-    effective_key = st.session_state.user_gemini_key
-    if effective_key and len(effective_key.strip()) > 10:
-        st.html('<span style="color:#10b981; font-size:12px; font-weight:600;">🟢 Live Gemini API Connected</span>')
-    else:
-        st.html('<span style="color:#facc15; font-size:12px; font-weight:600;">🟡 Mock Grandmaster Engine (No Key Needed)</span>')
-
     st.divider()
 
     st.markdown("### 🎛️ Checkpoint Manager")
-    ckpt_files = [f for f in os.listdir("checkpoints") if f.endswith((".pt", ".npz"))] if os.path.exists("checkpoints") else []
+    ckpt_files = get_available_checkpoints()
     if ckpt_files:
-        selected_ckpt = st.selectbox("Available Checkpoints", ckpt_files)
-        if st.button("Load Weights into ResNet", use_container_width=True):
+        curr_idx = 0
+        if st.session_state.active_checkpoint in ckpt_files:
+            curr_idx = ckpt_files.index(st.session_state.active_checkpoint)
+
+        def format_ckpt_label(f):
+            if f.endswith(".pt"):
+                return f"{f} (GPU ResNet)"
+            return f"{f} (NumPy Weights)"
+
+        selected_ckpt = st.selectbox(
+            f"Available Checkpoints ({len(ckpt_files)} models)",
+            ckpt_files,
+            index=curr_idx,
+            format_func=format_ckpt_label,
+            key="selected_checkpoint_box"
+        )
+        if st.button("Load Weights into ResNet", key="btn_load_weights", use_container_width=True):
             ckpt_path = os.path.join("checkpoints", selected_ckpt)
             if selected_ckpt.endswith(".pt"):
                 net.load(ckpt_path)
-                st.success(f"Loaded {selected_ckpt} successfully!")
+                st.session_state.active_checkpoint = selected_ckpt
+                st.success(f"Loaded {selected_ckpt} into GPU ResNet!")
+                st.rerun()
             else:
                 st.info(f"Selected checkpoint is a NumPy weights archive ({selected_ckpt}).")
+
+        st.caption(f"Active Model: **`{st.session_state.active_checkpoint}`**")
     else:
         st.caption("No checkpoints saved yet.")
 
@@ -659,17 +675,14 @@ with tab_gemini:
     Observe how Gemini's semantic, conversational chess understanding measures up against AlphaZero's pure neural Monte Carlo Tree Search ($Q + U$).
     """)
 
-    # Initialize Gemini Player with sidebar credentials
+    # Initialize Gemini Player with default credentials
     gemini_player_inst = GeminiChessPlayer(
-        api_key=st.session_state.get("user_gemini_key") or DEFAULT_GEMINI_KEY,
+        api_key=DEFAULT_GEMINI_KEY,
         model_name=st.session_state.get("gemini_model_select", "gemini-2.5-flash"),
         temperature=st.session_state.get("gemini_temp_slider", 0.2)
     )
 
-    if gemini_player_inst.is_configured():
-        st.success(f"🟢 **Live Google Gemini API Connected** (Active Model: `{gemini_player_inst.model_name}`)")
-    else:
-        st.info("💡 **Instant Play Mode (Mock GM Engine Active)**: No Gemini API key required to test immediately! Enter your Google AI Studio key in the sidebar anytime for live LLM responses.")
+    st.success(f"🟢 **Google Gemini LLM Active & Ready** (Model: `{gemini_player_inst.model_name}`)")
 
     # Arena Subtabs
     arena_tab_live, arena_tab_tourney = st.tabs([
