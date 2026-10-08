@@ -11,14 +11,18 @@ import requests
 from chess_rl.engine import Board, move_to_uci, uci_to_move
 from chess_rl.selfplay import material
 
+DEFAULT_GEMINI_KEY = "AIzaSyBpuAxk17hfN4VU6ffoQIgFOzvV2oXgCg4"
+
 class GeminiChessPlayer:
     """
     Chess player powered by Google Gemini API.
     Prompts the LLM with legal moves, FEN, and board geometry to select optimal moves
     and explain its tactical reasoning.
     """
-    def __init__(self, api_key="AIzaSyBpuAxk17hfN4VU6ffoQIgFOzvV2oXgCg4", model_name="gemini-2.5-flash", temperature=0.2):
-        self.api_key = api_key
+    def __init__(self, api_key=None, model_name="gemini-2.5-flash", temperature=0.2):
+        self.api_key = api_key if (api_key and len(api_key.strip()) > 5) else (
+            os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or DEFAULT_GEMINI_KEY
+        )
         self.model_name = model_name
         self.temperature = temperature
 

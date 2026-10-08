@@ -17,7 +17,7 @@ from chess_rl.model import TorchPolicyValueNet, DEVICE
 from chess_rl.mcts import MCTS
 from chess_rl.selfplay import play_game, make_batch, material
 from chess_rl.evaluator import random_player, greedy_player, net_player, evaluate
-from chess_rl.gemini_player import GeminiChessPlayer
+from chess_rl.gemini_player import GeminiChessPlayer, DEFAULT_GEMINI_KEY
 
 from ui_components.board_view import render_board_svg
 from ui_components.tensor_view import PLANE_INFO, render_tensor_html_grid
@@ -178,15 +178,18 @@ with st.sidebar:
     st.divider()
 
     st.markdown("### 🤖 Google Gemini Settings")
-    default_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or ""
+    default_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or DEFAULT_GEMINI_KEY
+    if "user_gemini_key" not in st.session_state or not st.session_state.user_gemini_key:
+        st.session_state.user_gemini_key = default_key
+
     gemini_key = st.text_input(
         "Gemini API Key",
-        value=st.session_state.get("user_gemini_key", default_key),
+        value=st.session_state.user_gemini_key,
         type="password",
-        help="Optional: Enter Google AI Studio key for live LLM responses. If blank, built-in Grandmaster heuristic bot is used.",
+        help="Google AI Studio key. Pre-configured with default active key.",
         key="gemini_key_input"
     )
-    st.session_state.user_gemini_key = gemini_key
+    st.session_state.user_gemini_key = gemini_key or default_key
 
     gemini_model = st.selectbox(
         "Gemini Model",
@@ -196,7 +199,8 @@ with st.sidebar:
     )
     gemini_temp = st.slider("Temperature", 0.0, 0.7, 0.2, 0.05, key="gemini_temp_slider")
 
-    if gemini_key and len(gemini_key.strip()) > 10:
+    effective_key = st.session_state.user_gemini_key
+    if effective_key and len(effective_key.strip()) > 10:
         st.html('<span style="color:#10b981; font-size:12px; font-weight:600;">🟢 Live Gemini API Connected</span>')
     else:
         st.html('<span style="color:#facc15; font-size:12px; font-weight:600;">🟡 Mock Grandmaster Engine (No Key Needed)</span>')
@@ -657,7 +661,7 @@ with tab_gemini:
 
     # Initialize Gemini Player with sidebar credentials
     gemini_player_inst = GeminiChessPlayer(
-        api_key=st.session_state.get("user_gemini_key"),
+        api_key=st.session_state.get("user_gemini_key") or DEFAULT_GEMINI_KEY,
         model_name=st.session_state.get("gemini_model_select", "gemini-2.5-flash"),
         temperature=st.session_state.get("gemini_temp_slider", 0.2)
     )
