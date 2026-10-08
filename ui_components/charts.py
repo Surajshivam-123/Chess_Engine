@@ -4,6 +4,8 @@ Provides beautiful, responsive bar charts, comparison charts, and loss curves
 without requiring external heavy dependencies like pyarrow or plotly.
 """
 
+import textwrap
+
 def render_horizontal_bars(items, title="Action Probabilities"):
     """
     Renders horizontal bars with probability percentages and labels.
@@ -15,19 +17,17 @@ def render_horizontal_bars(items, title="Action Probabilities"):
     ]
     for label, val, color in items:
         pct = max(0.0, min(100.0, val * 100.0))
-        html.append(f"""
-        <div style="margin-bottom:10px;">
-            <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px; font-family:monospace;">
-                <span style="color:#e4e4e7; font-weight:600;">{label}</span>
-                <span style="color:#a1a1aa;">{pct:.1f}%</span>
-            </div>
-            <div style="background:#27272a; border-radius:4px; height:12px; width:100%; overflow:hidden;">
-                <div style="background:{color}; width:{pct}%; height:100%; border-radius:4px; transition:width 0.4s ease;"></div>
-            </div>
-        </div>
-        """)
+        html.append(f"""<div style="margin-bottom:10px;">
+<div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px; font-family:monospace;">
+<span style="color:#e4e4e7; font-weight:600;">{label}</span>
+<span style="color:#a1a1aa;">{pct:.1f}%</span>
+</div>
+<div style="background:#27272a; border-radius:4px; height:12px; width:100%; overflow:hidden;">
+<div style="background:{color}; width:{pct}%; height:100%; border-radius:4px; transition:width 0.4s ease;"></div>
+</div>
+</div>""")
     html.append('</div>')
-    return "".join(html)
+    return textwrap.dedent("".join(html)).strip()
 
 def render_comparison_bars(items, name_a="Prior P(s, a)", name_b="MCTS π(a)", title="Prior vs Search Policy"):
     """
@@ -45,24 +45,22 @@ def render_comparison_bars(items, name_a="Prior P(s, a)", name_b="MCTS π(a)", t
     for label, val_a, val_b in items:
         pct_a = max(0.0, min(100.0, val_a * 100.0))
         pct_b = max(0.0, min(100.0, val_b * 100.0))
-        html.append(f"""
-        <div style="margin-bottom:12px;">
-            <div style="display:flex; justify-content:space-between; font-size:12px; font-family:monospace; margin-bottom:3px;">
-                <span style="color:#f4f4f5; font-weight:600;">{label}</span>
-                <span style="color:#93c5fd;">{pct_a:.1f}% <span style="color:#71717a;">vs</span> <span style="color:#fef08a;">{pct_b:.1f}%</span></span>
-            </div>
-            <div style="display:flex; flex-direction:column; gap:3px;">
-                <div style="background:#27272a; border-radius:3px; height:8px; width:100%;">
-                    <div style="background:#3b82f6; width:{pct_a}%; height:100%; border-radius:3px;"></div>
-                </div>
-                <div style="background:#27272a; border-radius:3px; height:8px; width:100%;">
-                    <div style="background:#eab308; width:{pct_b}%; height:100%; border-radius:3px;"></div>
-                </div>
-            </div>
-        </div>
-        """)
+        html.append(f"""<div style="margin-bottom:12px;">
+<div style="display:flex; justify-content:space-between; font-size:12px; font-family:monospace; margin-bottom:3px;">
+<span style="color:#f4f4f5; font-weight:600;">{label}</span>
+<span style="color:#93c5fd;">{pct_a:.1f}% <span style="color:#71717a;">vs</span> <span style="color:#fef08a;">{pct_b:.1f}%</span></span>
+</div>
+<div style="display:flex; flex-direction:column; gap:3px;">
+<div style="background:#27272a; border-radius:3px; height:8px; width:100%;">
+<div style="background:#3b82f6; width:{pct_a}%; height:100%; border-radius:3px;"></div>
+</div>
+<div style="background:#27272a; border-radius:3px; height:8px; width:100%;">
+<div style="background:#eab308; width:{pct_b}%; height:100%; border-radius:3px;"></div>
+</div>
+</div>
+</div>""")
     html.append('</div>')
-    return "".join(html)
+    return textwrap.dedent("".join(html)).strip()
 
 def render_loss_chart_svg(iterations, policy_loss, value_loss, total_loss, width=540, height=240):
     """
@@ -133,16 +131,14 @@ def render_loss_chart_svg(iterations, policy_loss, value_loss, total_loss, width
         svg.append(f'<text x="{px}" y="{padding + h + 16}" font-size="10" fill="#a1a1aa" text-anchor="middle">Iter {it_val}</text>')
 
     # Legend
-    svg.append(f"""
-    <g transform="translate({padding + 10}, 16)">
-        <circle cx="0" cy="0" r="4" fill="#a855f7"/><text x="8" y="3" font-size="11" fill="#d8b4fe">Total Loss</text>
-        <circle cx="85" cy="0" r="4" fill="#3b82f6"/><text x="93" y="3" font-size="11" fill="#93c5fd">Policy Loss</text>
-        <circle cx="175" cy="0" r="4" fill="#10b981"/><text x="183" y="3" font-size="11" fill="#6ee7b7">Value Loss</text>
-    </g>
-    """)
+    svg.append(f"""<g transform="translate({padding + 10}, 16)">
+<circle cx="0" cy="0" r="4" fill="#a855f7"/><text x="8" y="3" font-size="11" fill="#d8b4fe">Total Loss</text>
+<circle cx="85" cy="0" r="4" fill="#3b82f6"/><text x="93" y="3" font-size="11" fill="#93c5fd">Policy Loss</text>
+<circle cx="175" cy="0" r="4" fill="#10b981"/><text x="183" y="3" font-size="11" fill="#6ee7b7">Value Loss</text>
+</g>""")
 
     svg.append('</svg>')
-    return "".join(svg)
+    return textwrap.dedent("".join(svg)).strip()
 
 def render_table_html(headers, rows):
     """
@@ -165,4 +161,4 @@ def render_table_html(headers, rows):
         html.append('</tr>')
 
     html.append('</tbody></table></div>')
-    return "".join(html)
+    return textwrap.dedent("".join(html)).strip()

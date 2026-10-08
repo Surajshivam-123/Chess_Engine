@@ -38,7 +38,7 @@ st.set_page_config(
 )
 
 # Custom CSS for modern styling
-st.markdown("""
+st.html("""
 <style>
     .metric-card {
         background: #1e1e24;
@@ -74,7 +74,7 @@ st.markdown("""
         font-weight: 600;
     }
 </style>
-""", unsafe_allow_html=True)
+""")
 
 # -----------------------------------------------------------------------------
 # Global Network Cache
@@ -166,13 +166,13 @@ with st.sidebar:
         gpu_name = torch.cuda.get_device_name(0)
         gpu_vram = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
         cuda_ver = torch.version.cuda
-        st.markdown(f'<span class="badge-gpu">GPU ACTIVE: {gpu_name}</span>', unsafe_allow_html=True)
+        st.html(f'<span class="badge-gpu">GPU ACTIVE: {gpu_name}</span>')
         st.write(f"• **CUDA Capability**: `sm_120` (Blackwell)")
         st.write(f"• **CUDA Version**: {cuda_ver}")
         st.write(f"• **VRAM**: {gpu_vram:.2f} GB")
         st.write(f"• **PyTorch**: `{torch.__version__}`")
     else:
-        st.markdown('<span class="badge-cpu">CPU Mode</span>', unsafe_allow_html=True)
+        st.html('<span class="badge-cpu">CPU Mode</span>')
         st.write("PyTorch executing on host CPU.")
 
     st.divider()
@@ -197,9 +197,9 @@ with st.sidebar:
     gemini_temp = st.slider("Temperature", 0.0, 0.7, 0.2, 0.05, key="gemini_temp_slider")
 
     if gemini_key and len(gemini_key.strip()) > 10:
-        st.markdown('<span style="color:#10b981; font-size:12px; font-weight:600;">🟢 Live Gemini API Connected</span>', unsafe_allow_html=True)
+        st.html('<span style="color:#10b981; font-size:12px; font-weight:600;">🟢 Live Gemini API Connected</span>')
     else:
-        st.markdown('<span style="color:#facc15; font-size:12px; font-weight:600;">🟡 Mock Grandmaster Engine (No Key Needed)</span>', unsafe_allow_html=True)
+        st.html('<span style="color:#facc15; font-size:12px; font-weight:600;">🟡 Mock Grandmaster Engine (No Key Needed)</span>')
 
     st.divider()
 
@@ -347,10 +347,10 @@ with tab_nn:
 
         # Horizontal probability bars
         bar_items = [(f"{i+1}. {uci}", float(p), "#3b82f6") for i, (_, uci, p) in enumerate(top_moves)]
-        st.markdown(render_horizontal_bars(bar_items, title="Top Candidate Actions & Priors"), unsafe_allow_html=True)
+        st.html(render_horizontal_bars(bar_items, title="Top Candidate Actions & Priors"))
 
         table_rows = [[str(i+1), uci, f"{p*100:.2f}%"] for i, (_, uci, p) in enumerate(top_moves)]
-        st.markdown(render_table_html(["Rank", "Move (UCI)", "Prior %"], table_rows), unsafe_allow_html=True)
+        st.html(render_table_html(["Rank", "Move (UCI)", "Prior %"], table_rows))
 
 
 # =============================================================================
@@ -405,7 +405,7 @@ with tab_mcts:
                 f"{c['Exploration U(s,a)']:+.2f}",
                 f"{c['Total PUCT']:+.2f}"
             ])
-        st.markdown(render_table_html(headers, rows), unsafe_allow_html=True)
+        st.html(render_table_html(headers, rows))
 
         st.markdown("#### Neural Prior P(s, a) vs MCTS Search Target π(a)")
         st.caption("Notice how MCTS concentrates probability mass on the best tactical candidate after deep search:")
@@ -414,7 +414,7 @@ with tab_mcts:
             (c["Move"], c["Prior P(s,a)"], c["Policy π(a)"])
             for c in candidates[:min(6, len(candidates))]
         ]
-        st.markdown(render_comparison_bars(comp_items, name_a="Prior P(s, a)", name_b="MCTS π(a)", title="Search Refinement Comparison"), unsafe_allow_html=True)
+        st.html(render_comparison_bars(comp_items, name_a="Prior P(s, a)", name_b="MCTS π(a)", title="Search Refinement Comparison"))
 
 
 # =============================================================================
@@ -474,7 +474,7 @@ with tab_selfplay:
 
             cand_headers = ["Action", "Visits N", "Probability π%"]
             cand_rows = [[c["move"], str(c["visits"]), f"{c['prob']*100:.1f}%"] for c in step_data["top_candidates"]]
-            st.markdown(render_table_html(cand_headers, cand_rows), unsafe_allow_html=True)
+            st.html(render_table_html(cand_headers, cand_rows))
 
 
 # =============================================================================
@@ -554,9 +554,8 @@ with tab_training:
     with chart_col1:
         st.markdown("#### Policy Loss vs Value Loss Convergence")
         st.caption("Training loss curve on NVIDIA GPU (Cross-Entropy Policy Loss + MSE Value Loss):")
-        st.markdown(
-            render_loss_chart_svg(m["iterations"], m["policy_loss"], m["value_loss"], m["total_loss"]),
-            unsafe_allow_html=True
+        st.html(
+            render_loss_chart_svg(m["iterations"], m["policy_loss"], m["value_loss"], m["total_loss"])
         )
 
     with chart_col2:
@@ -566,9 +565,8 @@ with tab_training:
             (f"Iter {it}", w_rnd / 2.0, w_grd / 2.0)
             for it, w_rnd, w_grd in zip(m["iterations"], m["eval_random_wins"], m["eval_greedy_wins"])
         ]
-        st.markdown(
-            render_comparison_bars(win_items, name_a="vs Random Bot", name_b="vs Greedy Bot", title="Win Rate Progression"),
-            unsafe_allow_html=True
+        st.html(
+            render_comparison_bars(win_items, name_a="vs Random Bot", name_b="vs Greedy Bot", title="Win Rate Progression")
         )
 
 
@@ -812,29 +810,27 @@ with tab_gemini:
                 is_az = (cur_turn == "w" and az_is_white) or (cur_turn == "b" and not az_is_white)
                 turn_str = "White" if cur_turn == "w" else "Black"
                 if is_az:
-                    st.markdown(f'<div style="background:#132e22; border:1px solid #10b981; border-radius:6px; padding:8px 12px; margin-bottom:12px; font-weight:600; color:#34d399;">🤖 Next to move: <b>AlphaZero GPU</b> ({turn_str})</div>', unsafe_allow_html=True)
+                    st.html(f'<div style="background:#132e22; border:1px solid #10b981; border-radius:6px; padding:8px 12px; margin-bottom:12px; font-weight:600; color:#34d399;">🤖 Next to move: <b>AlphaZero GPU</b> ({turn_str})</div>')
                 else:
-                    st.markdown(f'<div style="background:#172554; border:1px solid #3b82f6; border-radius:6px; padding:8px 12px; margin-bottom:12px; font-weight:600; color:#60a5fa;">✨ Next to move: <b>Google Gemini LLM</b> ({turn_str})</div>', unsafe_allow_html=True)
+                    st.html(f'<div style="background:#172554; border:1px solid #3b82f6; border-radius:6px; padding:8px 12px; margin-bottom:12px; font-weight:600; color:#60a5fa;">✨ Next to move: <b>Google Gemini LLM</b> ({turn_str})</div>')
 
             # Gemini Reasoning Box
-            st.markdown(
+            st.html(
                 render_gemini_thought_box(
                     analysis=st.session_state.arena_last_gemini_analysis,
                     model_name=gemini_player_inst.model_name,
                     last_move_uci=st.session_state.arena_last_gemini_move,
                     is_mock=st.session_state.arena_last_gemini_mock
-                ),
-                unsafe_allow_html=True
+                )
             )
 
             # AlphaZero Evaluation Box
-            st.markdown(
+            st.html(
                 render_az_evaluation_card(
                     root_v=st.session_state.arena_last_az_eval,
                     top_moves=st.session_state.arena_last_az_top_moves,
                     is_az_white=(st.session_state.arena_white_player == "AlphaZero")
-                ),
-                unsafe_allow_html=True
+                )
             )
 
             # Move History
@@ -986,7 +982,7 @@ with tab_gemini:
 
             st.divider()
             st.markdown("#### Tournament Performance Scoreboard")
-            st.markdown(render_scoreboard_banner(az_w, gem_w, drw), unsafe_allow_html=True)
+            st.html(render_scoreboard_banner(az_w, gem_w, drw))
 
             # Performance breakdown metrics
             az_white_games = [r for r in results if r["white"] == "AlphaZero"]
@@ -1019,4 +1015,4 @@ with tab_gemini:
                 ]
                 for r in results
             ]
-            st.markdown(render_table_html(table_headers, table_rows), unsafe_allow_html=True)
+            st.html(render_table_html(table_headers, table_rows))
