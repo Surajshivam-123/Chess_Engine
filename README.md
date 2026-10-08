@@ -66,11 +66,12 @@ All engine components, neural network models, MCTS search algorithms, and traini
 
 | File / Folder | Description |
 | :--- | :--- |
-| [`Chess_AlphaZero_GPU.ipynb`](file:///home/suraj-kumar/Desktop/Chess_RL/Chess_AlphaZero_GPU.ipynb) | **Master Interactive Notebook**: Contains the pure Python chess engine, 18-plane canonical encoder, PyTorch ResNet with GPU acceleration, MCTS search, self-play data generator, training loop, and interactive play. |
-| [`requirements.txt`](file:///home/suraj-kumar/Desktop/Chess_RL/requirements.txt) | Environment dependencies (`numpy`, `torch`, `jupyter`, `ipykernel`, `notebook`). |
-| [`.venv/`](file:///home/suraj-kumar/Desktop/Chess_RL/.venv/) | Virtual environment containing the Python 3.12 interpreter, NumPy, and registered `chess_rl` Jupyter kernel. |
-| [`.vscode/settings.json`](file:///home/suraj-kumar/Desktop/Chess_RL/.vscode/settings.json) | Workspace configuration ensuring VS Code / Antigravity automatically selects `.venv` as the default interpreter. |
+| [`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py) | **Streamlit Visualization Dashboard**: 7 interactive tabs visualizing the entire RL pipeline + Gemini vs AlphaZero arena. |
+| [`chess_rl/`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/) | **Modular Engine & RL Package**: Pure-Python engine, 18-plane canonical encoder, PyTorch ResNet, MCTS, self-play, evaluator, and Gemini LLM player. |
+| [`ui_components/`](file:///home/suraj-kumar/Desktop/Chess_RL/ui_components/) | **Dashboard UI Components**: Zero-dependency vector SVG board, tensor heatmaps, PUCT tables, and Gemini arena mind cards. |
+| [`Chess_AlphaZero_GPU.ipynb`](file:///home/suraj-kumar/Desktop/Chess_RL/Chess_AlphaZero_GPU.ipynb) | **Master Interactive Notebook**: Self-contained notebook with all engine components, GPU training, and interactive play. |
 | [`checkpoints/`](file:///home/suraj-kumar/Desktop/Chess_RL/checkpoints/) | Directory where trained neural network weights (`model_iter_*.pt` or `*.npz`) are automatically saved. |
+| [`.venv/`](file:///home/suraj-kumar/Desktop/Chess_RL/.venv/) | Virtual environment configured with `torch==2.11.0+cu128` (CUDA 12.8 Blackwell `sm_120`), `streamlit`, and Jupyter. |
 
 ---
 
@@ -88,11 +89,11 @@ source .venv/bin/activate
 
 ### 2. Install PyTorch with CUDA for GPU Acceleration
 
-For NVIDIA RTX GPUs (such as RTX 5050 / RTX 40-series with CUDA 12.4+):
+For NVIDIA RTX GPUs (such as RTX 5050 / RTX 50-series Blackwell with CUDA 12.8+):
 
 ```bash
 pip install --upgrade pip
-pip install torch --index-url https://download.pytorch.org/whl/cu124
+pip install torch --index-url https://download.pytorch.org/whl/cu128
 pip install numpy ipykernel notebook jupyterlab
 ```
 
@@ -116,19 +117,25 @@ python -m ipykernel install --user --name=chess_rl --display-name "Python (Chess
 
 ## 🚀 Running the Project
 
-### Option A: Interactive Jupyter Notebook (Recommended)
+### Option A: Interactive Streamlit Dashboard (Full RL Visualization)
 
-1. **In VS Code / Antigravity IDE**:
-   - Simply open [`Chess_AlphaZero_GPU.ipynb`](file:///home/suraj-kumar/Desktop/Chess_RL/Chess_AlphaZero_GPU.ipynb).
-   - In the top-right kernel selector, choose **Python (Chess RL)** or select `.venv/bin/python`.
-   - Run the cells sequentially to visualize board states, execute GPU training, and play matches against the model!
+Launch the modern browser dashboard visualizing all 6 pillars of AlphaZero RL:
 
-2. **Via Jupyter Browser Interface**:
-   ```bash
-   jupyter notebook Chess_AlphaZero_GPU.ipynb
-   ```
+```bash
+source .venv/bin/activate
+streamlit run app.py
+```
 
-### Interactive Notebook Execution
+Then navigate to `http://localhost:8501` to explore:
+- **18-Plane Canonical Tensor Inspector**: Interactive heatmap of spatial board states and perspective flipping.
+- **Dual-Head ResNet Viewer**: Policy prior probabilities $P(s, a)$ and value evaluations $v(s)$ with move arrows.
+- **MCTS & PUCT Search Decomposition**: Live simulation with breakdown of $Q(s, a) + U(s, a)$ and visit distributions.
+- **Self-Play Scrubber**: Step-by-step trace through AlphaZero autonomous games.
+- **Training Loss & Benchmark Dashboard**: Live GPU training loop with convergence charts and bot win rates.
+- **Play vs AI**: Interactive human vs. AlphaZero browser match.
+
+### Option B: Interactive Jupyter Notebook
+
 
 1. **In VS Code / Antigravity IDE**:
    - Open [`Chess_AlphaZero_GPU.ipynb`](file:///home/suraj-kumar/Desktop/Chess_RL/Chess_AlphaZero_GPU.ipynb).
@@ -213,6 +220,53 @@ play_human_vs_ai(net, human_as_white=True, n_sims=50)
 ```
 
 Moves are entered in standard UCI notation (e.g. `e2e4`, `g1f3`, `e7e8q`). Type `quit` to exit at any time.
+
+---
+
+## 🌐 Streamlit Visual RL Dashboard & Gemini Arena
+
+Launch the full interactive visualization suite in your browser:
+
+```bash
+# Activate virtual environment
+source .venv/bin/activate
+
+# Launch Streamlit app on port 8501
+streamlit run app.py
+```
+Open **`http://localhost:8501`** in your browser.
+
+### The 7 Core RL Pillars Visualized
+1. **♟️ Board & 18-Plane Canonical State**: Interactive piece selector and side-by-side 18-plane feature intensity maps ($1,152$ features).
+2. **🧠 Neural Network (Dual-Head ResNet)**: Visualizes policy priors $P(s, a)$ and value scalar $v(s)$ directly evaluated on the GPU.
+3. **🌲 Monte Carlo Tree Search (PUCT)**: Full tree breakdown showing how prior $P(s,a)$, exploration bonus $U(s,a)$, and action value $Q(s,a)$ balance action selection.
+4. **🔄 Self-Play & Replay Buffer**: Step-by-step match scrubber and buffer inspector.
+5. **📈 Training Loop & Convergence**: Multi-metric loss curves (Policy, Value, Total Loss) and evaluation bot win rate bars.
+6. **⚔️ Play vs AlphaZero AI**: Direct browser-based match against the trained GPU model.
+7. **🤖 Gemini vs AlphaZero Arena**: Pit Google's Gemini Large Language Model against AlphaZero!
+
+---
+
+## 🤖 Google Gemini vs. AlphaZero Arena
+
+Benchmark your trained AlphaZero GPU model against Google Gemini LLM:
+
+### 1. Dual Play Modes
+- **⚔️ Live Exhibition Match**: Watch moves unfold turn-by-turn with side-by-side agent telemetry:
+  - **Gemini Mind**: Explains tactical reasoning, strategic plans, and move decisions.
+  - **AlphaZero Mind**: Displays neural evaluation $v(s)$ and top MCTS visit actions with probabilities.
+- **🏆 Automated Benchmark Tournament**: Run an automated series of matches (2, 4, 6, 8, or 10 games) alternating colors (50% White, 50% Black). Computes:
+  - Head-to-head score (AlphaZero Wins / Draws / Gemini Wins)
+  - Competitive score percentage: `(Wins + 0.5 * Draws) / Total`
+  - Performance split as White vs as Black
+  - Detailed game log table with opening sequences and ending adjudication reasons.
+
+### 2. Gemini API Credentials
+- Provide your API key in the Streamlit sidebar under **Google Gemini Settings** or export:
+  ```bash
+  export GEMINI_API_KEY="AIzaSy..."
+  ```
+- **Instant Play / No Key Required**: If no API key is provided, the arena automatically activates a built-in **Grandmaster Heuristic Engine** with tactical center-control and material evaluation so you can test instantly without waiting for an API key.
 
 ---
 
