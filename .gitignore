@@ -9,4 +9,5 @@ checkpoints
 .claude
 .vscode/
 .pytest_cache/
+chess_rl/
 
