@@ -1,8 +1,12 @@
 .venv/
-venv/
 __pycache__/
 *.pyc
-.ipynb_checkpoints/
+checkpoints
 *.pt
 *.npz
 .DS_Store
+.agents
+.claude
+.vscode/
+.pytest_cache/
+

@@ -23,14 +23,13 @@
 #      - Increment visit count N(s, a) and update mean value Q(s, a) = W(s, a) / N(s, a).
 # =============================================================================
 
-import math
 import numpy as np
 from chess_rl.engine import Board, move_to_uci
 from chess_rl.encoder import value_for_player
 
 class Node:
     """
-    Represents a single state in the MCTS search tree.
+    Represents a single state in the MCTS / MCGS search structure.
     
     Attributes:
         board (Board): The position at this node.
@@ -42,17 +41,20 @@ class Node:
         N (dict): Mapping move -> visit count N(s, a).
         W (dict): Mapping move -> cumulative action value W(s, a).
         Q (dict): Mapping move -> mean action value Q(s, a) = W / N.
+        wdl (dict): Categorical Win-Draw-Loss probabilities (win, draw, loss).
         is_expanded (bool): True if node has been evaluated and expanded.
         terminal (bool): True if game has finished at this position.
         terminal_val (float): Outcome value if terminal (+1, -1, 0), else None.
     """
     def __init__(self, board, parent=None, move=None):
         self.board = board
+        self.key = board.key()
         self.parent = parent
         self.move = move
         self.children = {}
         self.legal_moves = board.legal_moves()
         self.priors = None
+        self.wdl = None
         self.N = {m: 0 for m in self.legal_moves}
         self.W = {m: 0.0 for m in self.legal_moves}
         self.Q = {m: 0.0 for m in self.legal_moves}
@@ -67,10 +69,10 @@ class Node:
         self.is_expanded = True
         self.priors = {m: p for m, p in zip(self.legal_moves, priors)}
 
-    def select(self, c_puct):
+    def select(self, c_puct, contempt=0.0):
         """
-        Selects the legal move maximizing the PUCT formula:
-            Score = Q(s, a) + c_puct * P(s, a) * (sqrt(total_N) / (1 + N(s, a)))
+        Selects the legal move maximizing the PUCT formula with optional draw contempt:
+            Score = (Q(s, a) + contempt * P_draw) + c_puct * P(s, a) * (sqrt(total_N) / (1 + N(s, a)))
         """
         total_n = sum(self.N.values())
         sqrt_total = np.sqrt(max(1, total_n))
@@ -81,9 +83,18 @@ class Node:
             n = self.N[m]
             q = self.Q[m]
             p = self.priors[m]
+
+            # Research Gap 1: Contempt factor adjusting draw attractiveness
+            effective_q = q
+            if contempt != 0.0 and m in self.children:
+                child = self.children[m]
+                if getattr(child, 'wdl', None) is not None:
+                    draw_prob = child.wdl.get("draw", 0.0)
+                    effective_q = q + contempt * draw_prob
+
             # Exploration bonus U(s, a)
             u = c_puct * p * (sqrt_total / (1.0 + n))
-            score = q + u
+            score = effective_q + u
             if score > best_score:
                 best_score = score
                 best_move = m
@@ -91,7 +102,8 @@ class Node:
 
 class MCTS:
     """
-    Monte Carlo Tree Search engine.
+    Monte Carlo Tree Search engine supporting Monte Carlo Graph Search (MCGS),
+    transposition table caching, and contempt-guided PUCT.
     
     Args:
         net: Neural network model for evaluating positions.
@@ -99,20 +111,26 @@ class MCTS:
         c_puct (float): Exploration constant scaling U(s, a).
         dirichlet_alpha (float): Shape parameter for root Dirichlet noise (alpha=0.3 for chess).
         dirichlet_eps (float): Mixing weight for Dirichlet noise (25% noise, 75% prior).
+        use_graph (bool): If True, merges transpositions into a Directed Acyclic Graph (MCGS).
+        contempt (float): Draw contempt parameter in [-1, +1] (+ = draw seeking, - = draw averse).
         rng (np.random.RandomState): Random generator for reproducibility.
     """
     def __init__(self, net, n_sims=50, c_puct=1.5, dirichlet_alpha=0.3,
-                 dirichlet_eps=0.25, rng=None):
+                 dirichlet_eps=0.25, use_graph=True, contempt=0.0, rng=None):
         self.net = net
         self.n_sims = n_sims
         self.c_puct = c_puct
         self.dirichlet_alpha = dirichlet_alpha
         self.dirichlet_eps = dirichlet_eps
+        self.use_graph = use_graph
+        self.contempt = contempt
         self.rng = rng or np.random.RandomState()
+        self.last_stats = {}
+        self.last_root_wdl = None
 
     def search(self, board, add_noise=False):
         """
-        Executes MCTS simulations starting from `board`.
+        Executes MCTS/MCGS simulations starting from `board`.
         
         Args:
             board (Board): Root board position.
@@ -128,7 +146,22 @@ class MCTS:
             return np.zeros(0, dtype=np.int32), 0.0
 
         root = Node(board)
-        priors, root_v = self.net.predict_board(board)
+        tt = {root.key: root} if self.use_graph else {}
+        self.stats = {
+            "simulations": self.n_sims,
+            "transposition_hits": 0,
+            "saved_evals": 0,
+            "max_depth": 0
+        }
+
+        # Predict board with WDL awareness if supported
+        if hasattr(self.net, 'predict_board') and 'return_wdl' in self.net.predict_board.__code__.co_varnames:
+            priors, root_v, root_wdl = self.net.predict_board(board, return_wdl=True)
+            root.wdl = root_wdl
+            self.last_root_wdl = root_wdl
+        else:
+            priors, root_v = self.net.predict_board(board)
+            self.last_root_wdl = None
         
         # Inject Dirichlet noise into root node during self-play to ensure opening diversity
         if add_noise and len(moves) > 0:
@@ -141,24 +174,49 @@ class MCTS:
             path = [node]
             moves_taken = []
 
-            # 1. Selection: Walk down tree using PUCT until an unexpanded or terminal leaf
+            # 1. Selection: Walk down tree/graph using PUCT until an unexpanded or terminal leaf
             while node.is_expanded and not node.terminal:
-                move = node.select(self.c_puct)
+                move = node.select(self.c_puct, contempt=self.contempt)
                 moves_taken.append(move)
+
                 if move not in node.children:
                     next_board = node.board.push(move)
-                    node.children[move] = Node(next_board, parent=node, move=move)
+                    b_key = next_board.key()
+
+                    # Research Gap 2: MCGS Transposition DAG linking
+                    if self.use_graph and b_key in tt:
+                        child_node = tt[b_key]
+                        self.stats["transposition_hits"] += 1
+                        self.stats["saved_evals"] += 1
+                    else:
+                        child_node = Node(next_board, parent=node, move=move)
+                        if self.use_graph:
+                            tt[b_key] = child_node
+                    node.children[move] = child_node
+
                 node = node.children[move]
                 path.append(node)
+
+            if len(moves_taken) > self.stats["max_depth"]:
+                self.stats["max_depth"] = len(moves_taken)
 
             # 2. Evaluation & Expansion: Evaluate leaf node
             if node.terminal:
                 v = node.terminal_val
             else:
-                priors, v = self.net.predict_board(node.board)
-                node.expand(priors)
+                if not node.is_expanded:
+                    if hasattr(self.net, 'predict_board') and 'return_wdl' in self.net.predict_board.__code__.co_varnames:
+                        priors, v, leaf_wdl = self.net.predict_board(node.board, return_wdl=True)
+                        node.wdl = leaf_wdl
+                    else:
+                        priors, v = self.net.predict_board(node.board)
+                    node.expand(priors)
+                else:
+                    # Node was already expanded via transposition merge in MCGS
+                    tot_n = sum(node.N.values())
+                    v = float(sum(node.W.values()) / max(1, tot_n)) if tot_n > 0 else 0.0
 
-            # 3. Backpropagation: Walk back up tree, inverting value perspective at each ply
+            # 3. Backpropagation: Walk back up traversed path, inverting perspective at each ply
             for i in range(len(moves_taken) - 1, -1, -1):
                 parent = path[i]
                 move = moves_taken[i]
@@ -172,7 +230,13 @@ class MCTS:
         visits = np.array([root.N[m] for m in moves], dtype=np.int32)
         total_visits = visits.sum()
         root_value = float(sum(root.W[m] for m in moves) / total_visits) if total_visits > 0 else float(root_v)
+        self.last_stats = self.stats
         return visits, root_value
+
+    def search_with_stats(self, board, add_noise=False):
+        """Returns (visits, root_value, stats_dict) including MCGS transposition hits."""
+        visits, root_val = self.search(board, add_noise=add_noise)
+        return visits, root_val, self.last_stats
 
 if __name__ == "__main__":
     from chess_rl.model import TorchPolicyValueNet, DEVICE

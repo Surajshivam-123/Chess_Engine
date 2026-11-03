@@ -1,12 +1,25 @@
 # Core Scientific Computing
 numpy>=1.24.0
+pandas>=2.0.0
+
+# Chess Logic & Representation
+chess>=1.10.0
 
 # Deep Learning with GPU Acceleration (CUDA)
-# Install via PyTorch index for CUDA 12.4+ (RTX 5050 / RTX 40/30/20 series):
-# pip install torch --index-url https://download.pytorch.org/whl/cu124
-torch>=2.2.0
+# Install via PyTorch index for CUDA 12.8+ (RTX 50-series / Blackwell sm_120):
+# pip install torch --index-url https://download.pytorch.org/whl/cu128
+torch>=2.0.0
 
 # Jupyter Notebook & Interactive Computing
 ipykernel>=6.29.0
 notebook>=7.1.0
 jupyterlab>=4.1.0
+
+# Web Dashboard & Visualization
+streamlit>=1.30.0
+plotly>=5.18.0
+
+# Testing
+pytest>=8.0.0
+
+

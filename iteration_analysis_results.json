@@ -1,0 +1,550 @@
+{
+  "lc0_baseline": "T1-256x10.pb",
+  "baseline_elo": 2000.0,
+  "total_openings_tested": 6,
+  "games_per_checkpoint": 12,
+  "az_mcts_sims": 25,
+  "timestamp": 1793011303.5081382,
+  "checkpoints": [
+    {
+      "iteration": 1,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_1.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.027,
+        "nodes_per_sec": 925,
+        "total_nodes_expanded": 6700
+      },
+      "total_plies": 633
+    },
+    {
+      "iteration": 2,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_2.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0271,
+        "nodes_per_sec": 924,
+        "total_nodes_expanded": 7525
+      },
+      "total_plies": 698
+    },
+    {
+      "iteration": 10,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_10.pt",
+      "elo": 1971.0,
+      "elo_margin": 57.1,
+      "score_pct": 45.83,
+      "wdl": {
+        "wins": 0,
+        "draws": 11,
+        "losses": 1
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 5,
+        "losses": 1
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0269,
+        "nodes_per_sec": 929,
+        "total_nodes_expanded": 7375
+      },
+      "total_plies": 689
+    },
+    {
+      "iteration": 12,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_12.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0267,
+        "nodes_per_sec": 937,
+        "total_nodes_expanded": 7950
+      },
+      "total_plies": 732
+    },
+    {
+      "iteration": 14,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_14.pt",
+      "elo": 1971.0,
+      "elo_margin": 57.1,
+      "score_pct": 45.83,
+      "wdl": {
+        "wins": 0,
+        "draws": 11,
+        "losses": 1
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 5,
+        "losses": 1
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0268,
+        "nodes_per_sec": 932,
+        "total_nodes_expanded": 6825
+      },
+      "total_plies": 644
+    },
+    {
+      "iteration": 16,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_16.pt",
+      "elo": 1971.0,
+      "elo_margin": 57.1,
+      "score_pct": 45.83,
+      "wdl": {
+        "wins": 0,
+        "draws": 11,
+        "losses": 1
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 5,
+        "losses": 1
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0272,
+        "nodes_per_sec": 920,
+        "total_nodes_expanded": 6775
+      },
+      "total_plies": 637
+    },
+    {
+      "iteration": 18,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_18.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.027,
+        "nodes_per_sec": 925,
+        "total_nodes_expanded": 6450
+      },
+      "total_plies": 609
+    },
+    {
+      "iteration": 20,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_20.pt",
+      "elo": 1971.0,
+      "elo_margin": 57.1,
+      "score_pct": 45.83,
+      "wdl": {
+        "wins": 0,
+        "draws": 11,
+        "losses": 1
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 5,
+        "losses": 1
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.027,
+        "nodes_per_sec": 925,
+        "total_nodes_expanded": 6825
+      },
+      "total_plies": 641
+    },
+    {
+      "iteration": 22,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_22.pt",
+      "elo": 1971.0,
+      "elo_margin": 57.1,
+      "score_pct": 45.83,
+      "wdl": {
+        "wins": 0,
+        "draws": 11,
+        "losses": 1
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 5,
+        "losses": 1
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0269,
+        "nodes_per_sec": 930,
+        "total_nodes_expanded": 6525
+      },
+      "total_plies": 616
+    },
+    {
+      "iteration": 24,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_24.pt",
+      "elo": 1971.0,
+      "elo_margin": 57.1,
+      "score_pct": 45.83,
+      "wdl": {
+        "wins": 0,
+        "draws": 11,
+        "losses": 1
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 5,
+        "losses": 1
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0268,
+        "nodes_per_sec": 932,
+        "total_nodes_expanded": 7325
+      },
+      "total_plies": 685
+    },
+    {
+      "iteration": 26,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_26.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0277,
+        "nodes_per_sec": 902,
+        "total_nodes_expanded": 7350
+      },
+      "total_plies": 681
+    },
+    {
+      "iteration": 28,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_28.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0264,
+        "nodes_per_sec": 946,
+        "total_nodes_expanded": 7475
+      },
+      "total_plies": 693
+    },
+    {
+      "iteration": 30,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_30.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0264,
+        "nodes_per_sec": 946,
+        "total_nodes_expanded": 8275
+      },
+      "total_plies": 758
+    },
+    {
+      "iteration": 32,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_32.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0265,
+        "nodes_per_sec": 944,
+        "total_nodes_expanded": 8225
+      },
+      "total_plies": 754
+    },
+    {
+      "iteration": 34,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_34.pt",
+      "elo": 1971.0,
+      "elo_margin": 57.1,
+      "score_pct": 45.83,
+      "wdl": {
+        "wins": 0,
+        "draws": 11,
+        "losses": 1
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 5,
+        "losses": 1
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0265,
+        "nodes_per_sec": 941,
+        "total_nodes_expanded": 6675
+      },
+      "total_plies": 629
+    },
+    {
+      "iteration": 36,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_36.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0264,
+        "nodes_per_sec": 947,
+        "total_nodes_expanded": 8000
+      },
+      "total_plies": 735
+    },
+    {
+      "iteration": 38,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_38.pt",
+      "elo": 1971.0,
+      "elo_margin": 57.1,
+      "score_pct": 45.83,
+      "wdl": {
+        "wins": 0,
+        "draws": 11,
+        "losses": 1
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 5,
+        "losses": 1
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0271,
+        "nodes_per_sec": 923,
+        "total_nodes_expanded": 6850
+      },
+      "total_plies": 643
+    },
+    {
+      "iteration": 40,
+      "checkpoint_path": "/home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_40.pt",
+      "elo": 2000.0,
+      "elo_margin": 0.0,
+      "score_pct": 50.0,
+      "wdl": {
+        "wins": 0,
+        "draws": 12,
+        "losses": 0
+      },
+      "white_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "black_perf": {
+        "wins": 0,
+        "draws": 6,
+        "losses": 0
+      },
+      "policy_agreement_rate": 0.0,
+      "mcts_efficiency": {
+        "avg_nodes": 25.0,
+        "avg_move_time_sec": 0.0269,
+        "nodes_per_sec": 929,
+        "total_nodes_expanded": 7225
+      },
+      "total_plies": 670
+    }
+  ]
+}

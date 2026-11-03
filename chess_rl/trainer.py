@@ -10,20 +10,52 @@
 # =============================================================================
 
 import os
+import re
 import time
 import numpy as np
 from chess_rl.model import DEVICE
-from chess_rl.selfplay import play_game, make_batch, HAS_TORCH
+from chess_rl.selfplay import play_game, make_batch, CriticalStateArchive, HAS_TORCH
 from chess_rl.evaluator import random_player, greedy_player, net_player, evaluate
 
-def train_alphazero(net, iters=3, games_per_iter=4, n_sims=25, steps_per_iter=40,
-                    batch_size=32, lr=1e-3, buffer_size=10000, eval_every=1, seed=42):
+
+def find_latest_checkpoint(checkpoint_dir="checkpoints"):
     """
-    Executes the AlphaZero self-play reinforcement learning loop.
+    Scans the checkpoint directory for existing checkpoint files and returns:
+        (latest_checkpoint_path, latest_iteration_number)
+    If no checkpoint exists, returns (None, 0).
+    """
+    if not os.path.exists(checkpoint_dir):
+        return None, 0
+
+    files = [f for f in os.listdir(checkpoint_dir) if f.endswith((".pt", ".npz"))]
+    best_file = None
+    best_iter = 0
+
+    for f in files:
+        m = re.search(r'model_iter_(\d+)', f)
+        if m:
+            it = int(m.group(1))
+            if it > best_iter:
+                best_iter = it
+                best_file = f
+            elif it == best_iter and f.endswith(".pt"):
+                best_file = f
+
+    if best_file is not None:
+        return os.path.join(checkpoint_dir, best_file), best_iter
+    return None, 0
+
+
+def train_alphazero(net, iters=3, games_per_iter=4, n_sims=25, steps_per_iter=40,
+                    batch_size=32, lr=1e-3, buffer_size=10000, eval_every=1, seed=42,
+                    resume=True, start_iter=None, checkpoint_path=None, checkpoint_dir="checkpoints",
+                    reseeding_prob=0.3, playout_cap_prob=0.0, use_graph=True, use_aux=True):
+    """
+    Executes the AlphaZero self-play reinforcement learning loop with research gap enhancements.
     
     Args:
         net: Policy-value neural network to train.
-        iters (int): Total training iterations.
+        iters (int): Total training iterations to execute in this run.
         games_per_iter (int): Self-play games to generate per iteration.
         n_sims (int): MCTS simulations per move during self-play.
         steps_per_iter (int): Gradient descent steps per iteration.
@@ -32,25 +64,71 @@ def train_alphazero(net, iters=3, games_per_iter=4, n_sims=25, steps_per_iter=40
         buffer_size (int): Maximum capacity of experience replay buffer.
         eval_every (int): Frequency of baseline benchmark matches.
         seed (int): Random seed for reproducibility.
+        resume (bool): If True, continues training from previous iteration/checkpoint.
+        start_iter (int, optional): Explicit iteration number to start from.
+        checkpoint_path (str, optional): Specific checkpoint file to load before training.
+        checkpoint_dir (str): Directory where checkpoints are stored and loaded.
+        reseeding_prob (float): Probability of starting from Go-Exploit critical state archive.
+        playout_cap_prob (float): Probability of running fast rollout vs full search.
+        use_graph (bool): If True, uses Monte Carlo Graph Search (MCGS) transposition merging.
+        use_aux (bool): If True, computes dense auxiliary multi-task losses (material & threat).
     """
     rng = np.random.RandomState(seed)
-    os.makedirs("checkpoints", exist_ok=True)
+    os.makedirs(checkpoint_dir, exist_ok=True)
     buffer = []
+    archive = CriticalStateArchive() if reseeding_prob > 0.0 else None
 
-    print(f"Starting AlphaZero Training on {DEVICE}...")
+    # -------------------------------------------------------------------------
+    # Checkpoint Resumption: Continue from previous iteration rather than 0/1
+    # -------------------------------------------------------------------------
+    loaded_iter = 0
+    if checkpoint_path is not None:
+        if os.path.exists(checkpoint_path):
+            net.load(checkpoint_path)
+            print(f"Loaded weights from specified checkpoint: {checkpoint_path}")
+            m = re.search(r'model_iter_(\d+)', os.path.basename(checkpoint_path))
+            if m:
+                loaded_iter = int(m.group(1))
+        else:
+            print(f"Warning: Checkpoint path '{checkpoint_path}' not found.")
+    elif resume:
+        latest_file, latest_num = find_latest_checkpoint(checkpoint_dir)
+        if latest_file is not None and latest_num > 0:
+            try:
+                net.load(latest_file)
+                loaded_iter = latest_num
+                print(f"Resumed weights from latest checkpoint: {latest_file} (Iteration {latest_num})")
+            except Exception as e:
+                print(f"Warning: Failed to load checkpoint {latest_file}: {e}")
+
+    if start_iter is None:
+        start_iter = (loaded_iter + 1) if (resume and loaded_iter > 0) else 1
+
+    end_iter = start_iter + iters - 1
+
+    if start_iter > 1:
+        print(f"Continuing AlphaZero Training on {DEVICE}: Iterations {start_iter} to {end_iter} (Previous iteration: {loaded_iter})...")
+    else:
+        print(f"Starting AlphaZero Training from Scratch on {DEVICE}: Iterations 1 to {iters}...")
+
     print(f"Iterations: {iters} | Games/Iter: {games_per_iter} | MCTS Sims: {n_sims} | Batch: {batch_size}")
     print("-" * 80)
 
-    for it in range(1, iters + 1):
+    for it in range(start_iter, end_iter + 1):
         t0 = time.time()
         outcomes = {"1-0": 0, "0-1": 0, "1/2-1/2": 0, "cap": 0}
         plies = 0
 
         # ---------------------------------------------------------------------
-        # 1. Self-Play Data Collection via MCTS
+        # 1. Self-Play Data Collection via MCTS / MCGS + Go-Exploit Archive
         # ---------------------------------------------------------------------
         for _ in range(games_per_iter):
-            samples, info = play_game(net, n_sims=n_sims, max_plies=120, rng=rng)
+            samples, info = play_game(
+                net, n_sims=n_sims, max_plies=120, rng=rng,
+                archive=archive, reseeding_prob=reseeding_prob,
+                playout_cap_prob=playout_cap_prob, use_graph=use_graph,
+                collect_aux=use_aux
+            )
             buffer.extend(samples)
             outcomes[info["result"]] += 1
             plies += info["plies"]
@@ -60,14 +138,23 @@ def train_alphazero(net, iters=3, games_per_iter=4, n_sims=25, steps_per_iter=40
         t_selfplay = time.time() - t0
 
         # ---------------------------------------------------------------------
-        # 2. Minibatch Optimization on GPU
+        # 2. Minibatch Optimization on GPU with Multi-Task Loss
         # ---------------------------------------------------------------------
         pl = vl = 0.0
         steps = steps_per_iter if len(buffer) >= batch_size else 0
         for _ in range(steps):
             pick = rng.choice(len(buffer), batch_size, replace=False)
-            x_b, mask_b, pi_b, z_b = make_batch([buffer[i] for i in pick])
-            _, p_loss, v_loss = net.train_step(x_b, mask_b, pi_b, z_b, lr=lr)
+            batch_items = [buffer[i] for i in pick]
+            if use_aux:
+                x_b, mask_b, pi_b, z_b, wdl_b, mat_b, threat_b = make_batch(batch_items, return_aux=True)
+                _, p_loss, v_loss = net.train_step(
+                    x_b, mask_b, pi_b, z_b, lr=lr,
+                    wdl_batch=wdl_b, mat_batch=mat_b, threat_batch=threat_b
+                )
+            else:
+                x_b, mask_b, pi_b, z_b = make_batch(batch_items, return_aux=False)
+                _, p_loss, v_loss = net.train_step(x_b, mask_b, pi_b, z_b, lr=lr)
+
             pl += p_loss / steps
             vl += v_loss / steps
 
@@ -78,7 +165,7 @@ def train_alphazero(net, iters=3, games_per_iter=4, n_sims=25, steps_per_iter=40
         # ---------------------------------------------------------------------
         # 3. Periodic Evaluation vs Baseline Bots
         # ---------------------------------------------------------------------
-        if it % eval_every == 0 or it == iters:
+        if it % eval_every == 0 or it == end_iter:
             me = net_player(net, n_sims=n_sims, rng=rng)
             rw, rd, rl = evaluate(me, random_player(rng), games=2)
             gw, gd, gl = evaluate(me, greedy_player(rng), games=2)
@@ -87,15 +174,20 @@ def train_alphazero(net, iters=3, games_per_iter=4, n_sims=25, steps_per_iter=40
         # ---------------------------------------------------------------------
         # 4. Checkpoint Model Weights
         # ---------------------------------------------------------------------
-        ckpt_path = os.path.join("checkpoints", f"model_iter_{it}.pt" if HAS_TORCH else f"model_iter_{it}.npz")
+        ckpt_path = os.path.join(checkpoint_dir, f"model_iter_{it}.pt" if HAS_TORCH else f"model_iter_{it}.npz")
         net.save(ckpt_path)
+        latest_ckpt = os.path.join(checkpoint_dir, "latest.pt" if HAS_TORCH else "latest.npz")
+        try:
+            net.save(latest_ckpt)
+        except Exception:
+            pass
 
     print("-" * 80)
-    print("Training Complete! Latest model saved to checkpoints/ directory.")
+    print(f"Training Complete! Latest model saved to {checkpoint_dir}/model_iter_{end_iter}.pt")
 
 if __name__ == "__main__":
     from chess_rl.model import TorchPolicyValueNet
     net = TorchPolicyValueNet(device=DEVICE)
-    # Run demonstration training loop (3 iterations)
-    train_alphazero(net, iters=3, games_per_iter=2, n_sims=15, steps_per_iter=20, batch_size=16)
+    # Continue training loop from latest checkpoint (resumes previous iteration)
+    train_alphazero(net, iters=3, games_per_iter=2, n_sims=15, steps_per_iter=20, batch_size=16, resume=True)
 

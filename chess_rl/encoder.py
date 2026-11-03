@@ -28,7 +28,7 @@
 # =============================================================================
 
 import numpy as np
-from chess_rl.engine import Board, sq_name
+from chess_rl.engine import Board
 
 NUM_PLANES = 18
 INPUT_SIZE = NUM_PLANES * 64   # 1152 spatial features
