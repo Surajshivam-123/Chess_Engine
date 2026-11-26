@@ -140,6 +140,7 @@ class TorchPolicyValueNet:
     """
     def __init__(self, channels=64, num_blocks=4, lr=1e-3, device=DEVICE):
         self.device = device
+        self.has_wdl_head = True
         self.model = ChessResNet(in_channels=NUM_PLANES, channels=channels,
                                 num_blocks=num_blocks, policy_size=POLICY_SIZE).to(self.device)
         # Adam optimizer with L2 weight decay for regularization
@@ -161,11 +162,14 @@ class TorchPolicyValueNet:
 
         with torch.no_grad():
             logits, val, wdl_logits, pred_mat, pred_threat = self.model(x_t, return_aux=True)
-            # Extract logits for legal moves and apply softmax
-            logits_sub = logits[0, idx].cpu().numpy().astype(np.float64)
-            e = np.exp(logits_sub - logits_sub.max())
-            sum_e = e.sum()
-            priors = e / sum_e if sum_e > 0 else np.ones(len(idx), dtype=np.float64) / max(1, len(idx))
+            if not idx:
+                priors = np.zeros(0, dtype=np.float64)
+            else:
+                # Extract logits for legal moves and apply softmax
+                logits_sub = logits[0, idx].cpu().numpy().astype(np.float64)
+                e = np.exp(logits_sub - logits_sub.max())
+                sum_e = e.sum()
+                priors = e / sum_e if sum_e > 0 else np.ones(len(idx), dtype=np.float64) / len(idx)
             v = float(val[0].cpu().item())
 
             wdl_probs = F.softmax(wdl_logits[0], dim=-1).cpu().numpy().astype(np.float64)
@@ -251,8 +255,14 @@ class TorchPolicyValueNet:
     def load(self, path):
         """Loads network weights from disk with backward compatibility for legacy checkpoints."""
         state_dict = torch.load(path, map_location=self.device)
+        if isinstance(state_dict, dict):
+            if "model_state_dict" in state_dict:
+                state_dict = state_dict["model_state_dict"]
+            elif "state_dict" in state_dict:
+                state_dict = state_dict["state_dict"]
         model_dict = self.model.state_dict()
         filtered_dict = {k: v for k, v in state_dict.items() if k in model_dict and v.shape == model_dict[k].shape}
+        self.has_wdl_head = any("wdl_fc" in k for k in filtered_dict)
         model_dict.update(filtered_dict)
         self.model.load_state_dict(model_dict)
 

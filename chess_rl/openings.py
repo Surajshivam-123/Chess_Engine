@@ -29,7 +29,7 @@ STANDARD_OPENINGS: List[OpeningPosition] = [
         eco="C65",
         name="Ruy Lopez: Berlin Defense",
         moves_san="1. e4 e5 2. Nf3 Nc6 3. Bb5 Nf6 4. O-O Nxe4",
-        fen="r1bqkb1r/pppp1ppp/2n5/4p3/4n3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 0 5",
+        fen="r1bqkb1r/pppp1ppp/2n5/1B2p3/4n3/5N2/PPPP1PPP/RNBQ1RK1 w kq - 0 5",
     ),
     OpeningPosition(
         eco="C88",
@@ -47,7 +47,7 @@ STANDARD_OPENINGS: List[OpeningPosition] = [
         eco="B70",
         name="Sicilian Defense: Dragon Variation",
         moves_san="1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 g6",
-        fen="rnbqkb1r/pp2pp1p/3p1np1/8/3NP3/8/PPP2PPP/RNBQKB1R w KQkq - 0 5",
+        fen="rnbqkbnr/pp2pp1p/3p2p1/8/3NP3/8/PPP2PPP/RNBQKB1R w KQkq - 0 5",
     ),
     OpeningPosition(
         eco="B22",
@@ -59,7 +59,7 @@ STANDARD_OPENINGS: List[OpeningPosition] = [
         eco="C11",
         name="French Defense: Classical",
         moves_san="1. e4 e6 2. d4 d5 3. Nc3 Nf6 4. Bg5 Be7",
-        fen="rnbqk2r/ppp1bppp/4pn2/3p2B1/3PP3/2N5/PPP2PPP/R2QKBNR w KQkq - 2 5",
+        fen="rnbqk2r/ppp1bppp/4pn2/3p2B1/3PP3/2N5/PPP2PPP/R2QKBNR w KQkq - 4 5",
     ),
     OpeningPosition(
         eco="C18",
@@ -77,7 +77,7 @@ STANDARD_OPENINGS: List[OpeningPosition] = [
         eco="D37",
         name="Queen's Gambit Declined: Traditional",
         moves_san="1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Nf3 Be7",
-        fen="rnbqk2r/ppp1bppp/4pn2/3p4/2PP4/2N2N2/PP2PPPP/R1BQKB1R w KQkq - 2 5",
+        fen="rnbqk2r/ppp1bppp/4pn2/3p4/2PP4/2N2N2/PP2PPPP/R1BQKB1R w KQkq - 4 5",
     ),
     OpeningPosition(
         eco="D20",
@@ -95,13 +95,13 @@ STANDARD_OPENINGS: List[OpeningPosition] = [
         eco="E60",
         name="King's Indian Defense: Fianchetto",
         moves_san="1. d4 Nf6 2. c4 g6 3. g3 Bg7 4. Bg2 O-O",
-        fen="rnbq1rk1/ppp1ppbp/3p1np1/8/2PP4/6P1/PP2PPBP/RNBQK1NR w KQ - 1 5",
+        fen="rnbq1rk1/ppppppbp/5np1/8/2PP4/6P1/PP2PPBP/RNBQK1NR w KQ - 3 5",
     ),
     OpeningPosition(
         eco="E32",
         name="Nimzo-Indian Defense: Classical",
         moves_san="1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. Qc2 O-O",
-        fen="rnbq1rk1/pppp1ppp/4pn2/8/1bPP4/2N5/PPQ1PPPP/R1B1KBNR w KQ - 2 5",
+        fen="rnbq1rk1/pppp1ppp/4pn2/8/1bPP4/2N5/PPQ1PPPP/R1B1KBNR w KQ - 4 5",
     ),
     OpeningPosition(
         eco="D85",

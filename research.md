@@ -89,8 +89,8 @@ The network is trained using categorical Cross-Entropy Loss:
 $$\mathcal{L}_{\text{wdl}} = - \sum_{c \in \{W, D, L\}} y_c \log p_c$$
 
 #### 3. Contempt-Aware PUCT Selection
-During MCTS search, child nodes adjust their exploitation value using the tunable contempt parameter $\kappa \in [-1.0, +1.0]$:
-$$Q_{\text{contempt}}(s, a) = \left(p_{\text{win}}(s') - p_{\text{loss}}(s')\right) + \kappa \cdot p_{\text{draw}}(s')$$
+During MCTS search, child nodes adjust their exploitation value using the tunable root-perspective contempt parameter $\kappa \in [-1.0, +1.0]$ (inverted to $-\kappa$ on opponent plies to preserve zero-sum symmetry):
+$$Q_{\text{contempt}}(s, a) = \left(p_{\text{win}}(s') - p_{\text{loss}}(s')\right) + \kappa_{\text{ply}} \cdot p_{\text{draw}}(s')$$
 - **$\kappa < 0$ (Draw-Averse / Aggressive)**: Penalizes draws, forcing the engine to play for tactical complications against weaker bots (e.g. GreedyBot).
 - **$\kappa > 0$ (Draw-Seeking / Solid)**: Values draws favorably, steering towards solid drawing lines when playing against elite engines (e.g. Leela Chess Zero).
 
@@ -126,11 +126,11 @@ flowchart TD
 ```
 
 #### 2. The Algorithmic Implementation
-We implement **Monte Carlo Graph Search (MCGS)** (*Czech et al., ICLR 2021*) using canonical state hashing:
-1. Maintain an active search transposition dictionary $\mathcal{T}_{\text{search}} = \{\text{key}(s): \text{Node}(s)\}$.
-2. Upon exploring move $a$, generate child position $s' = \text{push}(s, a)$ and compute canonical hash $\text{key}(s')$.
-3. If $\text{key}(s') \in \mathcal{T}_{\text{search}}$:
-   - Link `node.children[a] = transposition_table[key(s')]`.
+We implement **Monte Carlo Graph Search (MCGS)** (*Czech et al., ICLR 2021*) using depth-stratified canonical state hashing:
+1. Maintain an active search transposition dictionary $\mathcal{T}_{\text{search}} = \{(\text{depth}, \text{key}(s), \text{rep}(s), \text{halfmove} \ge 100): \text{Node}(s)\}$, preventing cycles and avoiding false aliasing of threefold-repetition or 50-move-rule states.
+2. Upon exploring move $a$, generate child position $s' = \text{push}(s, a)$ and compute its transposition key.
+3. If the key is in $\mathcal{T}_{\text{search}}$:
+   - Link `node.children[a] = transposition_table[key]`.
    - Skip GPU neural evaluation entirely (saving compute).
    - Inherit all prior visit counts and policy priors.
 4. Backpropagate values along the traversed simulation path in the Directed Acyclic Graph (DAG).
@@ -273,7 +273,7 @@ We implement a layer-wise probing module [`chess_rl/probes.py`](file:///home/sur
    - Spatial Global Average Pooling (GAP) reduces $(B, 64, 8, 8)$ to a $(B, 64)$ representation vector.
 3. **Closed-Form Ridge Probe**:
    $$\mathbf{w}^* = (\mathbf{X}^T \mathbf{X} + \alpha \mathbf{I})^{-1} \mathbf{X}^T \mathbf{y}$$
-4. Evaluates holdout accuracy for classification concepts and $R^2$ correlation for continuous material balance across training checkpoints (`model_iter_1.pt` through `model_iter_30.pt`).
+4. Evaluates holdout accuracy for classification concepts and $R^2$ correlation for continuous material balance across training checkpoints (`model_iter_{N}.pt`).
 
 * **Implemented In**: [`chess_rl/probes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/probes.py) & [`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py)
 
@@ -354,7 +354,7 @@ flowchart TD
 | **Multi-Task Trainer Loop** | [`chess_rl/trainer.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/trainer.py) | `train_alphazero(reseeding_prob=..., use_aux=...)` | **Gap 3 (Aux Training)** & **Gap 4 (Archive Reseeding)** |
 | **Concept Probing Suite** | [`chess_rl/probes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/probes.py) | `extract_concept_*`<br>`generate_probe_dataset`<br>`fit_linear_probe`<br>`run_concept_probes` | **Gap 5 (Representation Interpretability)** |
 | **Streamlit Visual Dashboard** | [`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py) | Tab 6: *"🔬 Frontier RL Research Gaps & Concept Probes"* with live WDL gauges, MCGS profiler, and Concept Probing | **End-to-End Visual Interactivity** |
-| **Automated Verification Suite** | [`tests/test_research_gaps.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_research_gaps.py) | 4 comprehensive unit test suites covering all gap implementations | **Quality Assurance (33/33 Tests Passing)** |
+| **Automated Verification Suite** | [`tests/test_research_gaps.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_research_gaps.py), [`tests/test_bugfixes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_bugfixes.py) | Comprehensive unit and regression test suites covering all gap implementations and engine fixes | **Quality Assurance (45/45 Tests Passing)** |
 
 ---
 
@@ -400,7 +400,7 @@ Holdout probe accuracy across the 4 Residual Blocks of `ChessResNet`:
 source .venv/bin/activate
 pytest tests/
 ```
-All **33 unit tests** (including [`tests/test_research_gaps.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_research_gaps.py)) execute and verify backward compatibility.
+All **45 unit and regression tests** (including [`tests/test_research_gaps.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_research_gaps.py) and [`tests/test_bugfixes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_bugfixes.py)) execute and verify correctness and backward compatibility.
 
 ### 2. Launch the Streamlit Interactive Dashboard
 ```bash
@@ -408,7 +408,7 @@ source .venv/bin/activate
 streamlit run app.py
 ```
 Navigate to `http://localhost:8501` and select:
-- **`🔍 MCTS Deep Analysis`** mode $\to$ Tab 6: **`🔬 Frontier RL Research Gaps & Concept Probes`**:
+- **`🔍 MCTS Deep Analysis`** mode $\to$ Tab 6: **`🔬 Research Gaps & Concept Probes`**:
   - Test live **Categorical WDL distributions** and slide the **Contempt Factor ($\kappa$)**.
   - Click **⚡ Run Comparative Search: Tree MCTS vs Graph MCGS (DAG)** to witness live transposition merging and saved GPU evaluations.
   - Click **🧠 Run Concept Probing Across ResNet Blocks** to observe real-time concept emergence across your active model checkpoint.

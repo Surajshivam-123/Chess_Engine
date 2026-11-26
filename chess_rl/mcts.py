@@ -23,9 +23,31 @@
 #      - Increment visit count N(s, a) and update mean value Q(s, a) = W(s, a) / N(s, a).
 # =============================================================================
 
+import inspect
 import numpy as np
 from chess_rl.engine import Board, move_to_uci
 from chess_rl.encoder import value_for_player
+
+
+def _supports_wdl(net):
+    """Returns True if `net.predict_board` supports and has an active WDL head."""
+    if not getattr(net, "has_wdl_head", True):
+        return False
+    predict_fn = getattr(net, "predict_board", None)
+    if predict_fn is None:
+        return False
+    try:
+        return "return_wdl" in inspect.signature(predict_fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _terminal_wdl(terminal_val):
+    if terminal_val > 0:
+        return {"win": 1.0, "draw": 0.0, "loss": 0.0}
+    if terminal_val < 0:
+        return {"win": 0.0, "draw": 0.0, "loss": 1.0}
+    return {"win": 0.0, "draw": 1.0, "loss": 0.0}
 
 class Node:
     """
@@ -61,8 +83,10 @@ class Node:
         self.is_expanded = False
         self.terminal = board.is_game_over()
         self.terminal_val = None
+        self._leaf_v = None
         if self.terminal:
             self.terminal_val = value_for_player(board.result(), board)
+            self.wdl = _terminal_wdl(self.terminal_val)
 
     def expand(self, priors):
         """Initializes move priors P(s, a) and marks node as expanded."""
@@ -112,11 +136,13 @@ class MCTS:
         dirichlet_alpha (float): Shape parameter for root Dirichlet noise (alpha=0.3 for chess).
         dirichlet_eps (float): Mixing weight for Dirichlet noise (25% noise, 75% prior).
         use_graph (bool): If True, merges transpositions into a Directed Acyclic Graph (MCGS).
-        contempt (float): Draw contempt parameter in [-1, +1] (+ = draw seeking, - = draw averse).
+        contempt (float): Root-player draw contempt parameter in [-1, +1] (+ = draw seeking,
+                          - = draw averse); automatically inverted on opponent plies.
         rng (np.random.RandomState): Random generator for reproducibility.
     """
     def __init__(self, net, n_sims=50, c_puct=1.5, dirichlet_alpha=0.3,
-                 dirichlet_eps=0.25, use_graph=True, contempt=0.0, rng=None):
+                 dirichlet_eps=0.25, use_graph=True, contempt=0.0, rng=None,
+                 max_depth=120):
         self.net = net
         self.n_sims = n_sims
         self.c_puct = c_puct
@@ -125,6 +151,7 @@ class MCTS:
         self.use_graph = use_graph
         self.contempt = contempt
         self.rng = rng or np.random.RandomState()
+        self.max_depth = max_depth
         self.last_stats = {}
         self.last_root_wdl = None
 
@@ -146,7 +173,9 @@ class MCTS:
             return np.zeros(0, dtype=np.int32), 0.0
 
         root = Node(board)
-        tt = {root.key: root} if self.use_graph else {}
+        # In MCGS DAG, transpositions are indexed by (search_depth, key, rep_count, fifty_move_draw)
+        # so merging only occurs at the same depth level with matching repetition/50-move state.
+        tt = {(0, root.key, board.repetition_count(), board.halfmove >= 100): root} if self.use_graph else {}
         self.stats = {
             "simulations": self.n_sims,
             "transposition_hits": 0,
@@ -154,15 +183,24 @@ class MCTS:
             "max_depth": 0
         }
 
+        if root.terminal:
+            self.last_stats = self.stats
+            self.last_root = root
+            self.last_root_wdl = root.wdl
+            return np.zeros(len(moves), dtype=np.int32), float(root.terminal_val)
+
+        use_wdl = _supports_wdl(self.net)
+
         # Predict board with WDL awareness if supported
-        if hasattr(self.net, 'predict_board') and 'return_wdl' in self.net.predict_board.__code__.co_varnames:
+        if use_wdl:
             priors, root_v, root_wdl = self.net.predict_board(board, return_wdl=True)
             root.wdl = root_wdl
             self.last_root_wdl = root_wdl
         else:
             priors, root_v = self.net.predict_board(board)
             self.last_root_wdl = None
-        
+        root._leaf_v = float(root_v)
+
         # Inject Dirichlet noise into root node during self-play to ensure opening diversity
         if add_noise and len(moves) > 0:
             noise = self.rng.dirichlet([self.dirichlet_alpha] * len(moves))
@@ -173,17 +211,22 @@ class MCTS:
             node = root
             path = [node]
             moves_taken = []
+            depth = 0
 
             # 1. Selection: Walk down tree/graph using PUCT until an unexpanded or terminal leaf
-            while node.is_expanded and not node.terminal:
-                move = node.select(self.c_puct, contempt=self.contempt)
+            # Depth is bounded by self.max_depth to prevent any possibility of infinite descent.
+            while node.is_expanded and not node.terminal and depth < self.max_depth:
+                # Contempt is defined from root player's perspective; negate on opponent plies (zero-sum)
+                ply_contempt = self.contempt if (depth % 2 == 0) else -self.contempt
+                move = node.select(self.c_puct, contempt=ply_contempt)
                 moves_taken.append(move)
+                depth += 1
 
                 if move not in node.children:
                     next_board = node.board.push(move)
-                    b_key = next_board.key()
+                    b_key = (depth, next_board.key(), next_board.repetition_count(), next_board.halfmove >= 100)
 
-                    # Research Gap 2: MCGS Transposition DAG linking
+                    # Research Gap 2: MCGS Transposition DAG linking at same depth level
                     if self.use_graph and b_key in tt:
                         child_node = tt[b_key]
                         self.stats["transposition_hits"] += 1
@@ -205,16 +248,23 @@ class MCTS:
                 v = node.terminal_val
             else:
                 if not node.is_expanded:
-                    if hasattr(self.net, 'predict_board') and 'return_wdl' in self.net.predict_board.__code__.co_varnames:
+                    if use_wdl:
                         priors, v, leaf_wdl = self.net.predict_board(node.board, return_wdl=True)
                         node.wdl = leaf_wdl
                     else:
                         priors, v = self.net.predict_board(node.board)
+                    node._leaf_v = float(v)
                     node.expand(priors)
                 else:
-                    # Node was already expanded via transposition merge in MCGS
+                    # Depth cap hit on an already-expanded node
                     tot_n = sum(node.N.values())
-                    v = float(sum(node.W.values()) / max(1, tot_n)) if tot_n > 0 else 0.0
+                    if tot_n > 0:
+                        v = float(sum(node.W.values()) / tot_n)
+                    elif node._leaf_v is not None:
+                        v = node._leaf_v
+                    else:
+                        _, v = self.net.predict_board(node.board)
+                        node._leaf_v = float(v)
 
             # 3. Backpropagation: Walk back up traversed path, inverting perspective at each ply
             for i in range(len(moves_taken) - 1, -1, -1):
@@ -231,6 +281,7 @@ class MCTS:
         total_visits = visits.sum()
         root_value = float(sum(root.W[m] for m in moves) / total_visits) if total_visits > 0 else float(root_v)
         self.last_stats = self.stats
+        self.last_root = root
         return visits, root_value
 
     def search_with_stats(self, board, add_noise=False):

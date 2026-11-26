@@ -39,12 +39,24 @@ def test_evaluate_single_checkpoint():
 
 def test_evaluate_all_and_json_schema():
     with tempfile.TemporaryDirectory() as tmpdir:
-        out_json = Path(tmpdir) / "test_results.json"
+        tmp_path = Path(tmpdir)
+        ckpts_dir = tmp_path / "ckpts"
+        ckpts_dir.mkdir()
+        out_json = tmp_path / "test_results.json"
+
+        # Create dummy weights for iter 1 and 2
+        import torch
+        from chess_rl.model import ChessResNet
+        net = ChessResNet()
+        state = net.state_dict()
+        torch.save(state, ckpts_dir / "model_iter_1.pt")
+        torch.save(state, ckpts_dir / "model_iter_2.pt")
+
         lc0 = Lc0Evaluator(mock_if_missing=True)
         openings = get_opening_suite(count=1)
 
         evaluator = MultiCheckpointEvaluator(
-            checkpoints_dir="checkpoints",
+            checkpoints_dir=str(ckpts_dir),
             lc0_evaluator=lc0,
             openings=openings,
             az_mcts_sims=5,
@@ -58,6 +70,7 @@ def test_evaluate_all_and_json_schema():
             openings_count=1,
             output_file=out_json,
         )
+
 
         assert out_json.exists()
         with open(out_json, "r", encoding="utf-8") as f:

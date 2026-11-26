@@ -56,6 +56,8 @@ def main():
     )
     parser.add_argument(
         "--openings",
+        "--games-per-opening",
+        dest="openings",
         type=int,
         default=5,
         help="Number of balanced tournament opening lines to evaluate (each played twice, alternating colors)",

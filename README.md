@@ -1,9 +1,9 @@
 # ♟️ AlphaZero Chess RL (with GPU Acceleration)
 
 An end-to-end implementation of **AlphaZero for Chess** written from scratch in Python, featuring:
-- **Pure Python Chess Engine**: Zero external engine binaries; handles castling, en passant, pawn promotions, checkmate, stalemate, 50-move rule, and threefold repetition.
+- **Pure Python Chess Engine**: Zero external engine binaries; handles castling, en passant, pawn promotions, checkmate, stalemate, 50-move rule, threefold repetition, and insufficient material.
 - **Canonical State & Move Encoding**: 18-plane $8 \times 8$ tensor representation from the side-to-move's view + a 4,168-action policy space.
-- **GPU-Accelerated Deep Neural Network (PyTorch)**: Convolutional Residual Network (ResNet) running on NVIDIA CUDA GPUs (e.g. RTX 5050 / RTX 40/30/20 series) with high-throughput batched tensor operations. Includes a zero-dependency pure NumPy fallback on CPU.
+- **GPU-Accelerated Deep Neural Network (PyTorch)**: Convolutional Residual Network (ResNet) running on NVIDIA CUDA GPUs (e.g. RTX 5050 / RTX 40/30/20 series) with high-throughput batched tensor operations, falling back automatically to PyTorch CPU execution when no GPU is present (plus an autonomous synthetic heuristic mode in `app.py`).
 - **Monte Carlo Tree Search (MCTS)**: Guided by policy priors and position values using the PUCT selection formula with root Dirichlet exploration noise.
 - **Interactive Jupyter Notebook (`Chess_RL.ipynb`)**: All components united in a clean, self-contained notebook ready for experimentation and visualization.
 - **Self-Play Training Loop & Benchmarking**: Experience replay buffer, Adam optimization, periodic evaluation against Random & Greedy bots, checkpointing, and interactive human vs. AI play.
@@ -174,7 +174,7 @@ The engine plays `Nf3`, completely avoiding the queen blunder.
   - **Exploration Noise**: At the root node, Dirichlet noise ($\alpha = 0.3, \epsilon = 0.25$) is mixed into priors:
     $$P'(s, a) = 0.75 \cdot P(s, a) + 0.25 \cdot \text{Dir}(\alpha=0.3)$$
     This ensures the model explores novel opening variations rather than repeating the exact same game.
-  - **Temperature Control**: For the first 10 plies, moves are sampled proportionally to visits $\pi(a) \propto N(a)^{1/T}$ ($T = 1.0$) for opening variety; thereafter, temperature drops ($T \to 0$), selecting the greedy best move.
+  - **Temperature Control**: For the first 16 plies (`temp_moves=16`), moves are sampled proportionally to visits $\pi(a) \propto N(a)^{1/T}$ ($T = 1.0$) for opening variety; thereafter, moves are chosen greedily from the maximum-visit actions.
   - **Terminal Valuation**: When the game terminates (checkmate, stalemate, 50-move rule), the final result $Z \in \{+1.0 \text{ (White win)}, -1.0 \text{ (Black win)}, 0.0 \text{ (Draw)}\}$ is recorded.
 
 #### 📌 Small Example
@@ -212,7 +212,7 @@ The Adam optimizer computes gradients $\nabla_\theta L$ and updates all convolut
 * **File Reference**: [`chess_rl/checkpoint_scanner.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/checkpoint_scanner.py) & [`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py)
 * **How it Works**:
   1. **Checkpointing**: Every iteration weights are serialized to `checkpoints/model_iter_{N}.pt`.
-  2. **Automated Discovery**: [`ModelDirectoryScanner`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/checkpoint_scanner.py) scans and sorts all model checkpoints (`model_iter_1.pt` through `model_iter_30.pt` and `latest.pt`).
+  2. **Automated Discovery**: [`ModelDirectoryScanner`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/checkpoint_scanner.py) scans and sorts all model checkpoints (`model_iter_{N}.pt` and `latest.pt`).
   3. **Interactive Selection**: In the Streamlit dashboard, users can choose any model from the sidebar dropdown. The dashboard immediately loads the weights into [`ChessResNet`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/model.py), updating all live tactical board vectors, policy heatmaps, MCTS candidate rankings, and game-wide confidence trajectories.
   4. **Tournament Benchmarking**: Checkpoints can be pit against **Leela Chess Zero (Lc0)** across standard opening suites to track true Elo growth over training iterations.
 
@@ -224,6 +224,9 @@ All engine components, neural network models, MCTS search algorithms, and traini
 
 | File / Folder | Description |
 | :--- | :--- |
+| [`train.py`](file:///home/suraj-kumar/Desktop/Chess_RL/train.py) | **Top-Level Training CLI**: Convenient root runner delegating to [`chess_rl/trainer.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/trainer.py) (`python train.py` or `python -m chess_rl.trainer`). |
+| [`chess_rl/trainer.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/trainer.py) | **Training Loop & CLI**: High-throughput GPU self-play training loop with CLI hyperparameter flags and automatic checkpoint resumption. |
+| [`TRAINING_GUIDE.md`](file:///home/suraj-kumar/Desktop/Chess_RL/TRAINING_GUIDE.md) | **Model Training Guide**: Comprehensive manual detailing self-play training, presets, background runs, and hyperparameter tuning. |
 | [`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py) | **Streamlit Visualization Dashboard**: Interactive analytical dashboard visualizing MCTS search, policy priors, confidence curves, and checkpoint analytics. |
 | [`chess_rl/`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/) | **Modular Engine & RL Package**: Pure-Python engine, 18-plane canonical encoder, PyTorch ResNet, MCTS, self-play, evaluator, and Lc0 benchmark suite. |
 | [`Chess_RL.ipynb`](file:///home/suraj-kumar/Desktop/Chess_RL/Chess_RL.ipynb) | **Master Interactive Notebook**: Self-contained notebook with all engine components, GPU training, and interactive play. |
@@ -312,6 +315,20 @@ Then navigate to `http://localhost:8501` to explore:
    ```bash
    jupyter notebook Chess_RL.ipynb
    ```
+
+### Option C: Command-Line Model Training (GPU-Accelerated)
+
+Run autonomous self-play reinforcement learning directly from your terminal:
+
+```bash
+# Continue training for 5 iterations from latest checkpoint (GPU)
+python -m chess_rl.trainer --iters 5 --games-per-iter 4 --sims 25
+
+# Or start training a fresh model from scratch:
+python -m chess_rl.trainer --no-resume --checkpoint-dir checkpoints_fresh/ --iters 10
+```
+
+> 📖 For complete training presets, background execution, hyperparameter tuning, and ablation studies, refer to the [**Model Training Guide (`TRAINING_GUIDE.md`)**](file:///home/suraj-kumar/Desktop/Chess_RL/TRAINING_GUIDE.md).
 
 ---
 
@@ -424,4 +441,4 @@ python -m chess_rl.benchmark_runner --checkpoints-dir checkpoints/ --games-per-o
 
 - **GPU Acceleration**: When PyTorch with CUDA is installed, tensor batch evaluations and gradient backpropagation are executed directly on the GPU, yielding a **10x to 50x throughput speedup** over CPU-only loops.
 - **VRAM Footprint**: The default ResNet architecture uses under **1.5 GB of VRAM**, fitting comfortably on 4GB, 6GB, and 8GB laptop and desktop GPUs (such as NVIDIA RTX 5050).
-- **Zero-Dependency Fallback**: If running on a server without GPU or without PyTorch, the pure NumPy implementation executes automatically without configuration changes.
+- **CPU / Heuristic Fallback**: When no CUDA GPU is detected, PyTorch executes automatically on CPU. In the Streamlit dashboard ([`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py)), users can also toggle the synthetic heuristic engine mode without loading model weights.

@@ -10,4 +10,6 @@ checkpoints
 .vscode/
 .pytest_cache/
 chess_rl/
-
+report.txt
+script.txt
+.gitignore

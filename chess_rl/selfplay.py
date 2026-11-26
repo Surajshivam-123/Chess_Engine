@@ -21,7 +21,7 @@
 import time
 import numpy as np
 from chess_rl.engine import Board
-from chess_rl.encoder import encode_state, legal_move_indices, NUM_PLANES, INPUT_SIZE, POLICY_SIZE
+from chess_rl.encoder import encode_state, encode_state_flat, legal_move_indices, NUM_PLANES, INPUT_SIZE, POLICY_SIZE
 from chess_rl.mcts import MCTS
 
 HAS_TORCH = True
@@ -49,13 +49,13 @@ def compute_threat_map(board):
     Calculates an 8x8 binary float map indicating which friendly pieces
     are under direct attack by the opponent (from side-to-move's perspective).
     """
-    opp_color = "b" if board.turn == "w" else "w"
+    enemy_is_white = (board.turn != "w")
     threat = np.zeros((8, 8), dtype=np.float32)
     for sq in range(64):
         piece = board.squares[sq]
         if piece != ".":
             is_friendly = piece.isupper() if board.turn == "w" else piece.islower()
-            if is_friendly and board.is_attacked(sq, opp_color):
+            if is_friendly and board.is_attacked(sq, enemy_is_white):
                 # Mirror vertically if Black's turn to match canonical perspective
                 row = (sq ^ 56) // 8 if board.turn == "b" else sq // 8
                 col = (sq ^ 56) % 8 if board.turn == "b" else sq % 8

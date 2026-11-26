@@ -60,10 +60,13 @@ def extract_concept_passed_pawn(board):
             e_col = enemy_sq % 8
             e_row = enemy_sq // 8
             if abs(e_col - col) <= 1:
-                if board.turn == "w" and e_row > row:
+                # In this engine: row 0 is rank 8, row 7 is rank 1.
+                # White pawns advance toward row 0 (decreasing row index).
+                # Black pawns advance toward row 7 (increasing row index).
+                if board.turn == "w" and e_row < row:
                     is_passed = False
                     break
-                elif board.turn == "b" and e_row < row:
+                elif board.turn == "b" and e_row > row:
                     is_passed = False
                     break
         if is_passed:
@@ -86,7 +89,8 @@ def extract_concept_knight_fork(board):
                 target_p = board.squares[t]
                 if target_p != ".":
                     is_opp = target_p.islower() if board.turn == "w" else target_p.isupper()
-                    if is_opp and PIECE_VALUE[target_p.upper()] >= 3:
+                    # King and any minor/major piece (Queen, Rook, Bishop, Knight) count as valuable targets
+                    if is_opp and (target_p.upper() == "K" or PIECE_VALUE[target_p.upper()] >= 3):
                         valuable_targets += 1
         if valuable_targets >= 2:
             return 1.0

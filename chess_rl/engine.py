@@ -141,6 +141,7 @@ class Board:
         self.halfmove = int(parts[4]) if len(parts) > 4 else 0
         self.fullmove = int(parts[5]) if len(parts) > 5 else 1
         self.parent = None
+        self.ply = 0
         self._legal = None
         self._key = None
 
@@ -173,13 +174,33 @@ class Board:
         lines.append("  a b c d e f g h")
         return "\n".join(lines)
 
+    def _effective_ep(self):
+        """Returns `self.ep` only if an en passant capture is legally possible, else -1."""
+        if self.ep == -1:
+            return -1
+        white = self.turn == "w"
+        pawn = "P" if white else "p"
+        king = "K" if white else "k"
+        attacker_row = 3 if white else 4
+        ep_col = self.ep % 8
+        for dc in (-1, 1):
+            nc = ep_col + dc
+            if 0 <= nc < 8:
+                from_sq = attacker_row * 8 + nc
+                if self.squares[from_sq] == pawn:
+                    nb = self.push((from_sq, self.ep, ""))
+                    if not nb.is_attacked(nb.squares.index(king), by_white=not white):
+                        return self.ep
+        return -1
+
     def key(self):
         """
         Returns a lightweight hashable tuple representing the state.
-        Used for threefold repetition detection.
+        Includes en passant only when a legal en passant capture exists
+        for FIDE-accurate threefold repetition detection.
         """
         if self._key is None:
-            self._key = ("".join(self.squares), self.turn, self.castling, self.ep)
+            self._key = ("".join(self.squares), self.turn, self.castling, self._effective_ep())
         return self._key
 
     def is_attacked(self, sq, by_white):
@@ -434,7 +455,7 @@ class Board:
 
     def push_uci(self, text):
         """Converts a UCI string (e.g. 'e2e4') to a move tuple, validates legality, and pushes it."""
-        move = (name_to_sq(text[0:2]), name_to_sq(text[2:4]), text[4:5])
+        move = uci_to_move(text)
         if move not in self.legal_moves():
             raise ValueError("illegal move: " + text)
         return self.push(move)
@@ -450,10 +471,17 @@ class Board:
         return n
 
     def insufficient_material(self):
-        """Detects if position has insufficient material to deliver checkmate (e.g., K vs K, K+N vs K, K+B vs K)."""
-        others = [p for p in self.squares if p not in ".kK"]
-        if not others: return True
-        if len(others) == 1 and others[0] in "nNbB": return True
+        """Detects if position has insufficient material to deliver checkmate (e.g., K vs K, K+N vs K, K+B vs K, K+B vs K+B same color)."""
+        others = [(sq, p) for sq, p in enumerate(self.squares) if p not in ".kK"]
+        if not others:
+            return True
+        if len(others) == 1 and others[0][1] in "nNbB":
+            return True
+        if len(others) == 2:
+            (sq1, p1), (sq2, p2) = others
+            if p1 in "bB" and p2 in "bB" and p1 != p2:
+                if ((sq1 // 8 + sq1 % 8) & 1) == ((sq2 // 8 + sq2 % 8) & 1):
+                    return True
         return False
 
     def result(self):

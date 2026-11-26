@@ -27,8 +27,8 @@ def random_player(rng):
 def greedy_player(rng):
     """
     Baseline Bot: 1-ply heuristic search.
-    Prioritizes immediate checkmate (+1000), avoids checkmate, and maximizes
-    material balance.
+    Prioritizes immediate checkmate (+1000), avoids unfavorable draws when ahead,
+    and maximizes 1-ply material balance.
     """
     def play(board):
         sign = 1 if board.turn == "w" else -1
@@ -49,12 +49,12 @@ def greedy_player(rng):
         return best_moves[rng.randint(len(best_moves))]
     return play
 
-def net_player(net, n_sims=30, rng=None):
+def net_player(net, n_sims=30, rng=None, use_graph=True):
     """
-    AlphaZero Agent: Plays competitively using MCTS search without Dirichlet noise.
+    AlphaZero Agent: Plays competitively using MCTS/MCGS search without Dirichlet noise.
     Greedily selects the move with the highest visit count.
     """
-    mcts = MCTS(net, n_sims=n_sims, rng=rng)
+    mcts = MCTS(net, n_sims=n_sims, use_graph=use_graph, rng=rng)
     def play(board):
         visits, _ = mcts.search(board, add_noise=False)
         return board.legal_moves()[int(np.argmax(visits))]

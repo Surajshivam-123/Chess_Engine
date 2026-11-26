@@ -5,74 +5,67 @@ Monte Carlo Tree Search (MCTS), self-play generation, training pipeline,
 and Leela Chess Zero (Lc0) multi-checkpoint benchmark analytics.
 """
 
-from chess_rl.engine import Board, sq_name, move_to_uci, uci_to_move, START_FEN
-from chess_rl.encoder import (
-    NUM_PLANES,
-    INPUT_SIZE,
-    POLICY_SIZE,
-    encode_state,
-    legal_move_indices,
-    legal_move_mask,
-    move_to_index,
-    index_to_move,
-    visit_counts_to_policy,
-    value_for_player,
-)
-from chess_rl.model import TorchPolicyValueNet, ChessResNet, DEVICE
-from chess_rl.mcts import Node, MCTS
-from chess_rl.selfplay import play_game, make_batch, material
-from chess_rl.evaluator import random_player, greedy_player, net_player, play_match, evaluate
-from chess_rl.trainer import train_alphazero, find_latest_checkpoint
-from chess_rl.checkpoint_scanner import ModelDirectoryScanner, CheckpointInfo
-from chess_rl.lc0_evaluator import Lc0Evaluator, Lc0Analysis, Lc0CandidateMove
-from chess_rl.metrics import calculate_elo_from_wdl, calculate_policy_agreement_rate, EloEstimate
-from chess_rl.openings import OpeningPosition, get_opening_suite, STANDARD_OPENINGS
-from chess_rl.multi_checkpoint_evaluator import MultiCheckpointEvaluator
-from chess_rl.visualization import create_elo_trajectory_figure, create_comprehensive_dashboard_figure
+import importlib
 
-__all__ = [
-    "Board",
-    "sq_name",
-    "move_to_uci",
-    "uci_to_move",
-    "START_FEN",
-    "NUM_PLANES",
-    "INPUT_SIZE",
-    "POLICY_SIZE",
-    "encode_state",
-    "legal_move_indices",
-    "legal_move_mask",
-    "move_to_index",
-    "index_to_move",
-    "visit_counts_to_policy",
-    "value_for_player",
-    "TorchPolicyValueNet",
-    "ChessResNet",
-    "DEVICE",
-    "Node",
-    "MCTS",
-    "play_game",
-    "make_batch",
-    "material",
-    "random_player",
-    "greedy_player",
-    "net_player",
-    "play_match",
-    "evaluate",
-    "train_alphazero",
-    "find_latest_checkpoint",
-    "ModelDirectoryScanner",
-    "CheckpointInfo",
-    "Lc0Evaluator",
-    "Lc0Analysis",
-    "Lc0CandidateMove",
-    "calculate_elo_from_wdl",
-    "calculate_policy_agreement_rate",
-    "EloEstimate",
-    "OpeningPosition",
-    "get_opening_suite",
-    "STANDARD_OPENINGS",
-    "MultiCheckpointEvaluator",
-    "create_elo_trajectory_figure",
-    "create_comprehensive_dashboard_figure",
-]
+_EXPORT_MAP = {
+    "Board": "chess_rl.engine",
+    "sq_name": "chess_rl.engine",
+    "move_to_uci": "chess_rl.engine",
+    "uci_to_move": "chess_rl.engine",
+    "START_FEN": "chess_rl.engine",
+    "NUM_PLANES": "chess_rl.encoder",
+    "INPUT_SIZE": "chess_rl.encoder",
+    "POLICY_SIZE": "chess_rl.encoder",
+    "encode_state": "chess_rl.encoder",
+    "legal_move_indices": "chess_rl.encoder",
+    "legal_move_mask": "chess_rl.encoder",
+    "move_to_index": "chess_rl.encoder",
+    "index_to_move": "chess_rl.encoder",
+    "visit_counts_to_policy": "chess_rl.encoder",
+    "value_for_player": "chess_rl.encoder",
+    "TorchPolicyValueNet": "chess_rl.model",
+    "ChessResNet": "chess_rl.model",
+    "DEVICE": "chess_rl.model",
+    "Node": "chess_rl.mcts",
+    "MCTS": "chess_rl.mcts",
+    "play_game": "chess_rl.selfplay",
+    "make_batch": "chess_rl.selfplay",
+    "material": "chess_rl.selfplay",
+    "random_player": "chess_rl.evaluator",
+    "greedy_player": "chess_rl.evaluator",
+    "net_player": "chess_rl.evaluator",
+    "play_match": "chess_rl.evaluator",
+    "evaluate": "chess_rl.evaluator",
+    "train_alphazero": "chess_rl.trainer",
+    "find_latest_checkpoint": "chess_rl.trainer",
+    "ModelDirectoryScanner": "chess_rl.checkpoint_scanner",
+    "CheckpointInfo": "chess_rl.checkpoint_scanner",
+    "Lc0Evaluator": "chess_rl.lc0_evaluator",
+    "Lc0Analysis": "chess_rl.lc0_evaluator",
+    "Lc0CandidateMove": "chess_rl.lc0_evaluator",
+    "calculate_elo_from_wdl": "chess_rl.metrics",
+    "calculate_policy_agreement_rate": "chess_rl.metrics",
+    "EloEstimate": "chess_rl.metrics",
+    "OpeningPosition": "chess_rl.openings",
+    "get_opening_suite": "chess_rl.openings",
+    "STANDARD_OPENINGS": "chess_rl.openings",
+    "MultiCheckpointEvaluator": "chess_rl.multi_checkpoint_evaluator",
+    "create_elo_trajectory_figure": "chess_rl.visualization",
+    "create_comprehensive_dashboard_figure": "chess_rl.visualization",
+}
+
+__all__ = list(_EXPORT_MAP.keys())
+
+
+def __getattr__(name):
+    mod_name = _EXPORT_MAP.get(name)
+    if mod_name is not None:
+        mod = importlib.import_module(mod_name)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

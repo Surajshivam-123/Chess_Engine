@@ -38,6 +38,17 @@ def test_mcgs_transposition_graph_merging(test_net):
     assert "transposition_hits" in stats
     assert stats["simulations"] == 50
 
+
+def test_mcgs_no_cycle_infinite_loop(test_net):
+    # Regression test: cyclic positions (pieces oscillating) must not get stuck in infinite loops
+    cyclic_board = Board("3k4/5R2/2P5/8/3PP1P1/P2P1P2/6QP/1N2KBNR b K - 8 26")
+    mcgs = MCTS(test_net, n_sims=60, use_graph=True)
+    visits, root_val = mcgs.search(cyclic_board, add_noise=False)
+
+    assert visits.sum() == 60
+    assert len(visits) == len(cyclic_board.legal_moves())
+    assert -1.0 <= root_val <= 1.0
+
 def test_auxiliary_dense_targets_and_batching(test_net):
     board = Board()
     threat = compute_threat_map(board)

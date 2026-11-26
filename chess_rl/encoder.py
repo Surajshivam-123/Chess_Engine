@@ -154,6 +154,8 @@ def masked_softmax(logits, mask):
     Computes numerically stable softmax strictly over legal moves,
     assigning zero probability (-inf logit) to illegal actions.
     """
+    if not np.any(mask):
+        return np.zeros(len(logits), dtype=np.float64)
     z = np.where(mask, logits, -np.inf)
     z = z - z.max()  # Numerical stability subtraction
     e = np.exp(z)
@@ -171,7 +173,14 @@ def visit_counts_to_policy(board, visit_counts):
         items = zip(board.legal_moves(), visit_counts)
     for move, n in items:
         target[move_to_index(move, board)] = n
-    return target / target.sum()
+    total = target.sum()
+    if total > 0:
+        return target / total
+    legal = board.legal_moves()
+    if legal:
+        for m in legal:
+            target[move_to_index(m, board)] = 1.0 / len(legal)
+    return target
 
 def value_for_player(result, board):
     """

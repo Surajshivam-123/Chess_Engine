@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,7 +83,7 @@ class Lc0Evaluator:
         mock_if_missing: bool = True,
     ):
         self.binary_path = Path(binary_path) if binary_path else self._find_lc0_binary()
-        self.weights_path = Path(weights_path) if weights_path else None
+        self.weights_path = Path(weights_path) if weights_path else self._find_weights_file()
         self.backend = backend
         self.threads = threads
         self.nn_cache_size = nn_cache_size
@@ -92,6 +93,9 @@ class Lc0Evaluator:
         self.process: Optional[asyncio.subprocess.Process] = None
         self.is_mock = False
         self._is_ready = False
+        self._sync_lock = threading.Lock()
+        self._sync_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._sync_thread: Optional[threading.Thread] = None
 
         if not self.binary_path or not self.binary_path.exists() or not os.access(self.binary_path, os.X_OK):
             if self.mock_if_missing:
@@ -119,6 +123,23 @@ class Lc0Evaluator:
                 return lc
         return None
 
+    @staticmethod
+    def _find_weights_file() -> Optional[Path]:
+        """Searches standard local directories for an Lc0 weights file (.pb.gz, .pb, .onnx)."""
+        search_dirs = [
+            Path("."),
+            Path("./weights"),
+            Path("./checkpoints"),
+            Path.home() / "lc0" / "build" / "release",
+        ]
+        for d in search_dirs:
+            if d.is_dir():
+                for ext in ("*.pb.gz", "*.pb", "*.onnx"):
+                    matches = sorted(d.glob(ext))
+                    if matches:
+                        return matches[0]
+        return None
+
     async def start(self) -> Lc0Evaluator:
         """Spawns the lc0 subprocess and initializes the UCI handshake."""
         if self.is_mock:
@@ -133,7 +154,7 @@ class Lc0Evaluator:
                 str(self.binary_path),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
             )
             # UCI Handshake
             await self._send_command("uci")
@@ -170,8 +191,9 @@ class Lc0Evaluator:
         """Configures Lc0 weights file and engine parameters via UCI setoption."""
         if self.weights_path and self.weights_path.exists():
             await self._send_command(f"setoption name WeightsFile value {self.weights_path}")
-        if self.backend:
+        if self.backend and self.backend.lower() != "auto":
             await self._send_command(f"setoption name Backend value {self.backend}")
+        await self._send_command("setoption name UCI_ShowWDL value true")
         await self._send_command(f"setoption name Threads value {self.threads}")
         await self._send_command(f"setoption name NNCacheSize value {self.nn_cache_size}")
 
@@ -227,10 +249,23 @@ class Lc0Evaluator:
         if self.is_mock:
             return self._mock_evaluate(board_or_fen, nodes=search_nodes)
 
+        board = board_or_fen if isinstance(board_or_fen, chess.Board) else chess.Board(board_or_fen)
+        if board.is_game_over():
+            res = board.result()
+            if res == "1-0":
+                wdl = (1.0, 0.0, 0.0) if board.turn == chess.WHITE else (0.0, 0.0, 1.0)
+                cp = 3000 if board.turn == chess.WHITE else -3000
+            elif res == "0-1":
+                wdl = (0.0, 0.0, 1.0) if board.turn == chess.WHITE else (1.0, 0.0, 0.0)
+                cp = -3000 if board.turn == chess.WHITE else 3000
+            else:
+                wdl = (0.0, 1.0, 0.0)
+                cp = 0
+            return Lc0Analysis(bestmove="", wdl=wdl, score_cp=cp, nodes=0, is_mock=False)
+
         if not self._is_ready:
             await self.start()
 
-        board = board_or_fen if isinstance(board_or_fen, chess.Board) else chess.Board(board_or_fen)
         await self.set_position(board)
 
         # Trigger search
@@ -248,7 +283,7 @@ class Lc0Evaluator:
         nps = 0
         depth = 0
         time_elapsed = 0
-        candidate_moves: List[Lc0CandidateMove] = []
+        candidate_map: dict[str, Lc0CandidateMove] = {}
 
         while True:
             line = await self._read_line()
@@ -260,8 +295,8 @@ class Lc0Evaluator:
 
             if line_str.startswith("info"):
                 info_lines.append(line_str)
-                # Parse WDL: info ... score wdl <win> <draw> <loss>
-                wdl_match = re.search(r"score wdl (\d+) (\d+) (\d+)", line_str)
+                # Parse WDL: info ... score cp <N> wdl <win> <draw> <loss> (or score wdl ...)
+                wdl_match = re.search(r"\bwdl (\d+) (\d+) (\d+)", line_str)
                 if wdl_match:
                     w, d, l = map(int, wdl_match.groups())
                     total = w + d + l
@@ -279,33 +314,31 @@ class Lc0Evaluator:
                     score_mate = int(mate_match.group(1))
 
                 # Parse search stats: depth, nodes, nps, time
-                nodes_m = re.search(r"nodes (\d+)", line_str)
+                nodes_m = re.search(r"\bnodes (\d+)", line_str)
                 if nodes_m:
                     searched_nodes = int(nodes_m.group(1))
-                nps_m = re.search(r"nps (\d+)", line_str)
+                nps_m = re.search(r"\bnps (\d+)", line_str)
                 if nps_m:
                     nps = int(nps_m.group(1))
-                depth_m = re.search(r"depth (\d+)", line_str)
+                depth_m = re.search(r"\bdepth (\d+)", line_str)
                 if depth_m:
                     depth = int(depth_m.group(1))
-                time_m = re.search(r"time (\d+)", line_str)
+                time_m = re.search(r"\btime (\d+)", line_str)
                 if time_m:
                     time_elapsed = int(time_m.group(1))
 
-                # Parse principal variation (PV)
-                pv_m = re.search(r"pv ([a-h1-8qrbn\s]+)", line_str)
+                # Parse principal variation (PV) with word boundary so 'multipv' does not match
+                pv_m = re.search(r"\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?(?:\s+[a-h][1-8][a-h][1-8][qrbn]?)*)", line_str)
                 if pv_m:
                     pv_tokens = pv_m.group(1).strip().split()
                     if pv_tokens:
                         move_uci = pv_tokens[0]
-                        candidate_moves.append(
-                            Lc0CandidateMove(
-                                uci=move_uci,
-                                visits=searched_nodes,
-                                q_value=score_cp / 100.0 if score_cp is not None else 0.0,
-                                winrate=wdl[0],
-                                pv=" ".join(pv_tokens[:4]),
-                            )
+                        candidate_map[move_uci] = Lc0CandidateMove(
+                            uci=move_uci,
+                            visits=searched_nodes,
+                            q_value=score_cp / 100.0 if score_cp is not None else 0.0,
+                            winrate=wdl[0],
+                            pv=" ".join(pv_tokens[:4]),
                         )
 
             elif line_str.startswith("bestmove"):
@@ -314,6 +347,7 @@ class Lc0Evaluator:
                     bestmove = tokens[1]
                 break
 
+        candidate_moves = list(candidate_map.values())
         if not bestmove and board.legal_moves:
             bestmove = next(iter(board.legal_moves)).uci()
 
@@ -341,10 +375,10 @@ class Lc0Evaluator:
             res = board.result()
             if res == "1-0":
                 wdl = (1.0, 0.0, 0.0) if board.turn == chess.WHITE else (0.0, 0.0, 1.0)
-                cp = 3000
+                cp = 3000 if board.turn == chess.WHITE else -3000
             elif res == "0-1":
                 wdl = (0.0, 0.0, 1.0) if board.turn == chess.WHITE else (1.0, 0.0, 0.0)
-                cp = -3000
+                cp = -3000 if board.turn == chess.WHITE else 3000
             else:
                 wdl = (0.0, 1.0, 0.0)
                 cp = 0
@@ -414,20 +448,44 @@ class Lc0Evaluator:
             is_mock=True,
         )
 
+    def _ensure_sync_loop(self) -> asyncio.AbstractEventLoop:
+        """Lazily starts a persistent background event loop for synchronous calls."""
+        if self._sync_loop is None or self._sync_loop.is_closed():
+            loop = asyncio.new_event_loop()
+            ready = threading.Event()
+
+            def _runner():
+                asyncio.set_event_loop(loop)
+                ready.set()
+                loop.run_forever()
+
+            t = threading.Thread(target=_runner, daemon=True, name="lc0-sync-loop")
+            t.start()
+            ready.wait()
+            self._sync_loop = loop
+            self._sync_thread = t
+        return self._sync_loop
+
     def evaluate_sync(
         self,
         board_or_fen: Union[chess.Board, str],
         nodes: Optional[int] = None,
         movetime_ms: Optional[int] = None,
     ) -> Lc0Analysis:
-        """Synchronous convenience wrapper around async evaluate()."""
-        try:
-            loop = asyncio.get_running_loop()
-            import nest_asyncio
-            nest_asyncio.apply()
-            return loop.run_until_complete(self.evaluate(board_or_fen, nodes=nodes, movetime_ms=movetime_ms))
-        except RuntimeError:
-            return asyncio.run(self.evaluate(board_or_fen, nodes=nodes, movetime_ms=movetime_ms))
+        """
+        Thread-safe synchronous wrapper around async evaluate().
+        Uses a persistent background event loop so the Lc0 subprocess remains
+        reusable across multiple synchronous evaluations. Call `close_sync()` to shut down.
+        """
+        if self.is_mock:
+            return self._mock_evaluate(board_or_fen, nodes=nodes or self.default_nodes)
+        with self._sync_lock:
+            loop = self._ensure_sync_loop()
+            fut = asyncio.run_coroutine_threadsafe(
+                self.evaluate(board_or_fen, nodes=nodes, movetime_ms=movetime_ms),
+                loop,
+            )
+            return fut.result()
 
     async def play_move(self, board: chess.Board, nodes: Optional[int] = None) -> str:
         """Selects and returns Lc0's chosen move in UCI format."""
@@ -452,8 +510,40 @@ class Lc0Evaluator:
                 self.process = None
         self._is_ready = False
 
+    def close_sync(self) -> None:
+        """Synchronously closes the engine process and background event loop."""
+        with self._sync_lock:
+            if self._sync_loop is not None and not self._sync_loop.is_closed():
+                try:
+                    fut = asyncio.run_coroutine_threadsafe(self.close(), self._sync_loop)
+                    fut.result(timeout=3.0)
+                except Exception:
+                    pass
+                self._sync_loop.call_soon_threadsafe(self._sync_loop.stop)
+                if self._sync_thread is not None and self._sync_thread is not threading.current_thread():
+                    self._sync_thread.join(timeout=2.0)
+                try:
+                    self._sync_loop.close()
+                except Exception:
+                    pass
+                self._sync_loop = None
+                self._sync_thread = None
+
     def __del__(self):
-        if self.process and self.process.returncode is None:
+        if getattr(self, "_sync_loop", None) is not None and not self._sync_loop.is_closed():
+            try:
+                fut = asyncio.run_coroutine_threadsafe(self.close(), self._sync_loop)
+                fut.result(timeout=2.0)
+            except Exception:
+                pass
+            try:
+                self._sync_loop.call_soon_threadsafe(self._sync_loop.stop)
+                if getattr(self, "_sync_thread", None) is not None and self._sync_thread is not threading.current_thread():
+                    self._sync_thread.join(timeout=1.0)
+                self._sync_loop.close()
+            except Exception:
+                pass
+        elif getattr(self, "process", None) and self.process.returncode is None:
             try:
                 self.process.kill()
             except Exception:

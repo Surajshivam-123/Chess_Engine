@@ -48,6 +48,7 @@ class AlphaZeroAgent:
         self.temperature = temperature
 
         # Instantiate ResNet trunk and load checkpoint weights
+        self.has_wdl_head = True
         self.model = ChessResNet().to(self.device)
         self.model.eval()
         self._load_weights()
@@ -69,15 +70,45 @@ class AlphaZeroAgent:
         ext = self.checkpoint_path.suffix.lower()
         if ext in {".pt", ".pth"}:
             state = torch.load(self.checkpoint_path, map_location=self.device)
-            # Support both raw state_dict and checkpoint bundles
-            if isinstance(state, dict) and "state_dict" in state:
-                state = state["state_dict"]
-            self.model.load_state_dict(state, strict=False)
+            # Support raw state_dict and checkpoint bundles
+            if isinstance(state, dict):
+                if "model_state_dict" in state:
+                    state = state["model_state_dict"]
+                elif "state_dict" in state:
+                    state = state["state_dict"]
+
+            # Infer architecture (channels, num_blocks) if non-default checkpoint is loaded
+            conv_w = state.get("conv_in.weight")
+            if conv_w is not None and conv_w.ndim == 4:
+                channels = int(conv_w.shape[0])
+                block_ids = {
+                    int(k.split(".")[1])
+                    for k in state.keys()
+                    if k.startswith("blocks.") and len(k.split(".")) > 2 and k.split(".")[1].isdigit()
+                }
+                num_blocks = (max(block_ids) + 1) if block_ids else self.model.num_blocks
+                if channels != self.model.channels or num_blocks != self.model.num_blocks:
+                    self.model = ChessResNet(channels=channels, num_blocks=num_blocks).to(self.device)
+                    self.model.eval()
+
+            model_dict = self.model.state_dict()
+            filtered = {k: v for k, v in state.items() if k in model_dict and v.shape == model_dict[k].shape}
+            self.has_wdl_head = any("wdl_fc" in k for k in filtered)
+            model_dict.update(filtered)
+            self.model.load_state_dict(model_dict)
         elif ext == ".npz":
-            # NumPy format weights
             npz = np.load(self.checkpoint_path)
-            # Basic parameter loading if available
-            logger.info("Loaded .npz weights for checkpoint.")
+            model_dict = self.model.state_dict()
+            loaded = 0
+            for k in npz.files:
+                if k in model_dict and tuple(npz[k].shape) == tuple(model_dict[k].shape):
+                    model_dict[k] = torch.from_numpy(npz[k]).to(self.device)
+                    loaded += 1
+            if loaded == 0:
+                raise ValueError(f"No compatible ChessResNet parameters found in '{self.checkpoint_path}'.")
+            self.has_wdl_head = any("wdl_fc" in k for k in npz.files)
+            self.model.load_state_dict(model_dict)
+            logger.info(f"Loaded {loaded} parameter tensors from .npz checkpoint.")
 
     def predict_board(self, board_custom) -> Tuple[np.ndarray, float]:
         """
@@ -91,9 +122,13 @@ class AlphaZeroAgent:
 
         with torch.no_grad():
             logits, val = self.model(x_t)
-            logits_sub = logits[0, idx].cpu().numpy().astype(np.float64)
-            e = np.exp(logits_sub - logits_sub.max())
-            priors = e / e.sum()
+            if not idx:
+                priors = np.zeros(0, dtype=np.float64)
+            else:
+                logits_sub = logits[0, idx].cpu().numpy().astype(np.float64)
+                e = np.exp(logits_sub - logits_sub.max())
+                sum_e = e.sum()
+                priors = e / sum_e if sum_e > 0 else np.ones(len(idx), dtype=np.float64) / len(idx)
             v = float(val[0].cpu().item())
         return priors, v
 
@@ -214,7 +249,8 @@ class MultiCheckpointEvaluator:
             move_history.append(move_obj.uci())
 
         # Determine winner
-        result_str = board.result(claim_draw=True) or "1/2-1/2"
+        raw_res = board.result(claim_draw=True)
+        result_str = "1/2-1/2" if raw_res == "*" else raw_res
         if result_str == "1-0":
             winner = "AlphaZero" if az_is_white else "Lc0"
         elif result_str == "0-1":
@@ -361,9 +397,8 @@ class MultiCheckpointEvaluator:
         Evaluates all discovered checkpoints within range against Lc0 baseline.
         Exports results to structured JSON matching the required schema.
         """
-        # Discover and filter checkpoints (.pt files preferred)
-        raw_ckpts = self.scanner.filter_by_range(min_iter=min_iter, max_iter=max_iter, stride=stride)
-        # Select unique iterations, preferring .pt
+        # Discover and filter checkpoints (.pt files preferred), deduplicating iterations before stride
+        raw_ckpts = self.scanner.filter_by_range(min_iter=min_iter, max_iter=max_iter, stride=1)
         seen_iters = set()
         ckpts: List[CheckpointInfo] = []
         for c in raw_ckpts:
@@ -372,6 +407,8 @@ class MultiCheckpointEvaluator:
                 seen_iters.add(c.iteration)
 
         ckpts.sort(key=lambda c: c.iteration)
+        if stride > 1:
+            ckpts = ckpts[::stride]
         target_openings = self.openings[:openings_count]
 
         logger.info(f"Starting Multi-Checkpoint Evaluation on {len(ckpts)} model iterations...")
