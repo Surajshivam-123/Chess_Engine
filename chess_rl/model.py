@@ -19,6 +19,7 @@
 #      - Dense projection to 1 scalar with tanh activation -> output in [-1, +1].
 # =============================================================================
 
+import math
 import os
 import numpy as np
 import torch
@@ -56,10 +57,11 @@ class ChessResNet(nn.Module):
       3. Categorical Win-Draw-Loss (WDL) probabilities (p_W, p_D, p_L)
       4. Auxiliary Dense Heads: Material delta and spatial Threat heatmap
     """
-    def __init__(self, in_channels=18, channels=64, num_blocks=4, policy_size=POLICY_SIZE):
+    def __init__(self, in_channels=18, channels=64, num_blocks=4, policy_size=POLICY_SIZE, policy_head="dense"):
         super().__init__()
         self.channels = channels
         self.num_blocks = num_blocks
+        self.policy_head = policy_head
 
         # Initial Convolutional Trunk
         self.conv_in = nn.Conv2d(in_channels, channels, kernel_size=3, padding=1, bias=False)
@@ -69,9 +71,20 @@ class ChessResNet(nn.Module):
         self.blocks = nn.ModuleList([ResBlock(channels) for _ in range(num_blocks)])
 
         # Policy Head (Outputs distribution over all 4,168 actions)
-        self.policy_conv = nn.Conv2d(channels, 32, kernel_size=1)
-        self.policy_bn = nn.BatchNorm2d(32)
-        self.policy_fc = nn.Linear(32 * 8 * 8, policy_size)
+        if policy_head == "conv":
+            self.policy_conv = nn.Conv2d(channels, 32, kernel_size=3, padding=1, bias=False)
+            self.policy_bn = nn.BatchNorm2d(32)
+            self.policy_q = nn.Linear(32, 32)
+            self.policy_k = nn.Linear(32, 32)
+            self.policy_from_bias = nn.Linear(32, 1)
+            self.policy_to_bias = nn.Linear(32, 1)
+            self.underpromo_conv = nn.Conv1d(32, 9, kernel_size=3, padding=1)
+        elif policy_head == "dense":
+            self.policy_conv = nn.Conv2d(channels, 32, kernel_size=1)
+            self.policy_bn = nn.BatchNorm2d(32)
+            self.policy_fc = nn.Linear(32 * 8 * 8, policy_size)
+        else:
+            raise ValueError(f"Unknown policy_head '{policy_head}'; expected 'dense' or 'conv'.")
 
         # Value Head (Outputs expected game outcome in [-1, +1])
         self.value_conv = nn.Conv2d(channels, 16, kernel_size=1)
@@ -95,9 +108,23 @@ class ChessResNet(nn.Module):
             h = block(h)
 
         # Policy Head forward
-        p = F.relu(self.policy_bn(self.policy_conv(h)))
-        p = p.flatten(start_dim=1)
-        logits = self.policy_fc(p)
+        p_feat = F.relu(self.policy_bn(self.policy_conv(h)))
+        if self.policy_head == "conv":
+            bsz = p_feat.shape[0]
+            # (B, 64, 32) square embeddings for bilinear from->to move logits
+            p_sq = p_feat.flatten(2).transpose(1, 2)
+            q = self.policy_q(p_sq)
+            k = self.policy_k(p_sq)
+            move_logits = (
+                torch.bmm(q, k.transpose(1, 2)) / math.sqrt(32.0)
+                + self.policy_from_bias(p_sq)
+                + self.policy_to_bias(p_sq).transpose(1, 2)
+            ).reshape(bsz, 4096)
+            # Canonical rank-7 row (index 1) feeds 9 under-promotion channels across 8 files -> 72 logits
+            under_logits = self.underpromo_conv(p_feat[:, :, 1, :]).reshape(bsz, 72)
+            logits = torch.cat([move_logits, under_logits], dim=1)
+        else:
+            logits = self.policy_fc(p_feat.flatten(start_dim=1))
 
         # Value Head forward
         v = F.relu(self.value_bn(self.value_conv(h)))
@@ -138,13 +165,27 @@ class TorchPolicyValueNet:
     High-level wrapper managing PyTorch model inference, GPU placement,
     and batched training steps with Adam optimizer.
     """
-    def __init__(self, channels=64, num_blocks=4, lr=1e-3, device=DEVICE):
+    def __init__(self, channels=64, num_blocks=4, lr=1e-3, device=DEVICE, policy_head="dense"):
         self.device = device
+        self.lr = lr
+        self.policy_head = policy_head
         self.has_wdl_head = True
-        self.model = ChessResNet(in_channels=NUM_PLANES, channels=channels,
-                                num_blocks=num_blocks, policy_size=POLICY_SIZE).to(self.device)
+        self.model = ChessResNet(
+            in_channels=NUM_PLANES,
+            channels=channels,
+            num_blocks=num_blocks,
+            policy_size=POLICY_SIZE,
+            policy_head=policy_head,
+        ).to(self.device)
+        self.model.eval()
+        self._is_eval = True
         # Adam optimizer with L2 weight decay for regularization
         self.optimizer = optim.Adam(self.model.parameters(), lr=lr, weight_decay=1e-4)
+
+    def _ensure_eval(self):
+        if not self._is_eval:
+            self.model.eval()
+            self._is_eval = True
 
     def predict_board(self, board, return_wdl=False):
         """
@@ -155,13 +196,13 @@ class TorchPolicyValueNet:
             v (float): Position evaluation in [-1, +1] from mover's perspective.
             (optional if return_wdl=True) wdl (dict): {'win': p, 'draw': p, 'loss': p}
         """
-        self.model.eval()
+        self._ensure_eval()
         x = encode_state(board)
         x_t = torch.from_numpy(x).unsqueeze(0).to(self.device)
         idx = legal_move_indices(board)
 
-        with torch.no_grad():
-            logits, val, wdl_logits, pred_mat, pred_threat = self.model(x_t, return_aux=True)
+        with torch.inference_mode():
+            logits, val, wdl_logits, _, _ = self.model(x_t, return_aux=True)
             if not idx:
                 priors = np.zeros(0, dtype=np.float64)
             else:
@@ -183,6 +224,47 @@ class TorchPolicyValueNet:
             return priors, v, wdl_dict
         return priors, v
 
+    def predict_boards_batch(self, boards, return_wdl=False):
+        """
+        Evaluates a batch of board positions in a single GPU forward pass.
+
+        Returns:
+            List of (priors, v) or (priors, v, wdl_dict) tuples aligned with `boards`.
+        """
+        if not boards:
+            return []
+        self._ensure_eval()
+        x_np = np.stack([encode_state(b) for b in boards], axis=0)
+        x_t = torch.from_numpy(x_np).to(self.device)
+        idx_list = [legal_move_indices(b) for b in boards]
+
+        with torch.inference_mode():
+            logits, vals, wdl_logits, _, _ = self.model(x_t, return_aux=True)
+            logits_cpu = logits.cpu().numpy().astype(np.float64)
+            vals_cpu = vals.cpu().numpy()
+            wdl_cpu = F.softmax(wdl_logits, dim=-1).cpu().numpy().astype(np.float64)
+
+        results = []
+        for i, idx in enumerate(idx_list):
+            if not idx:
+                priors = np.zeros(0, dtype=np.float64)
+            else:
+                logits_sub = logits_cpu[i, idx]
+                e = np.exp(logits_sub - logits_sub.max())
+                sum_e = e.sum()
+                priors = e / sum_e if sum_e > 0 else np.ones(len(idx), dtype=np.float64) / len(idx)
+            v = float(vals_cpu[i])
+            if return_wdl:
+                wdl_dict = {
+                    "win": float(wdl_cpu[i, 0]),
+                    "draw": float(wdl_cpu[i, 1]),
+                    "loss": float(wdl_cpu[i, 2]),
+                }
+                results.append((priors, v, wdl_dict))
+            else:
+                results.append((priors, v))
+        return results
+
     def train_step(self, x_batch, mask_batch, pi_batch, z_batch, lr=None,
                    wdl_batch=None, mat_batch=None, threat_batch=None,
                    lambda_wdl=0.5, lambda_mat=0.2, lambda_threat=0.1):
@@ -192,6 +274,7 @@ class TorchPolicyValueNet:
         Loss = CrossEntropy(pi, p) + MSE(z, v) + lambda_wdl * CE(wdl_target, wdl_pred)
                + lambda_mat * MSE(mat_target, mat_pred) + lambda_threat * BCE(threat_target, threat_pred)
         """
+        self._is_eval = False
         self.model.train()
         if lr is not None:
             for param_group in self.optimizer.param_groups:
@@ -253,18 +336,43 @@ class TorchPolicyValueNet:
         torch.save(self.model.state_dict(), path)
 
     def load(self, path):
-        """Loads network weights from disk with backward compatibility for legacy checkpoints."""
+        """Loads network weights from disk with backward compatibility for legacy and conv-head checkpoints."""
         state_dict = torch.load(path, map_location=self.device)
         if isinstance(state_dict, dict):
             if "model_state_dict" in state_dict:
                 state_dict = state_dict["model_state_dict"]
             elif "state_dict" in state_dict:
                 state_dict = state_dict["state_dict"]
+
+        # Infer architecture (channels, num_blocks, policy_head) if checkpoint differs
+        conv_w = state_dict.get("conv_in.weight")
+        detected_head = "conv" if "policy_q.weight" in state_dict else ("dense" if "policy_fc.weight" in state_dict else self.policy_head)
+        if conv_w is not None and conv_w.ndim == 4:
+            channels = int(conv_w.shape[0])
+            block_ids = {
+                int(k.split(".")[1])
+                for k in state_dict.keys()
+                if k.startswith("blocks.") and len(k.split(".")) > 2 and k.split(".")[1].isdigit()
+            }
+            num_blocks = (max(block_ids) + 1) if block_ids else self.model.num_blocks
+            if channels != self.model.channels or num_blocks != self.model.num_blocks or detected_head != self.policy_head:
+                self.policy_head = detected_head
+                self.model = ChessResNet(
+                    in_channels=NUM_PLANES,
+                    channels=channels,
+                    num_blocks=num_blocks,
+                    policy_size=POLICY_SIZE,
+                    policy_head=detected_head,
+                ).to(self.device)
+                self.optimizer = optim.Adam(self.model.parameters(), lr=self.lr, weight_decay=1e-4)
+
         model_dict = self.model.state_dict()
         filtered_dict = {k: v for k, v in state_dict.items() if k in model_dict and v.shape == model_dict[k].shape}
         self.has_wdl_head = any("wdl_fc" in k for k in filtered_dict)
         model_dict.update(filtered_dict)
         self.model.load_state_dict(model_dict)
+        self.model.eval()
+        self._is_eval = True
 
 
 if __name__ == "__main__":

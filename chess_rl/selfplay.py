@@ -103,7 +103,7 @@ class CriticalStateArchive:
 
 def play_game(net, n_sims=30, max_plies=150, temp_moves=16, rng=None, adjudicate=True,
               archive=None, reseeding_prob=0.0, playout_cap_prob=0.0, fast_sims=8,
-              use_graph=True, contempt=0.0, collect_aux=True):
+              use_graph=True, contempt=0.0, collect_aux=True, eval_batch_size=1):
     """
     Plays a complete self-play game and records state-action-outcome training samples.
     
@@ -122,7 +122,14 @@ def play_game(net, n_sims=30, max_plies=150, temp_moves=16, rng=None, adjudicate
     else:
         board = Board()
 
-    mcts = MCTS(net, n_sims=n_sims, use_graph=use_graph, contempt=contempt, rng=rng)
+    mcts = MCTS(
+        net,
+        n_sims=n_sims,
+        use_graph=use_graph,
+        contempt=contempt,
+        rng=rng,
+        eval_batch_size=eval_batch_size,
+    )
     history = []
 
     # Self-Play move loop

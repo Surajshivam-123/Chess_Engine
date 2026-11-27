@@ -77,8 +77,9 @@ class AlphaZeroAgent:
                 elif "state_dict" in state:
                     state = state["state_dict"]
 
-            # Infer architecture (channels, num_blocks) if non-default checkpoint is loaded
+            # Infer architecture (channels, num_blocks, policy_head) if non-default checkpoint is loaded
             conv_w = state.get("conv_in.weight")
+            detected_head = "conv" if "policy_q.weight" in state else "dense"
             if conv_w is not None and conv_w.ndim == 4:
                 channels = int(conv_w.shape[0])
                 block_ids = {
@@ -87,8 +88,12 @@ class AlphaZeroAgent:
                     if k.startswith("blocks.") and len(k.split(".")) > 2 and k.split(".")[1].isdigit()
                 }
                 num_blocks = (max(block_ids) + 1) if block_ids else self.model.num_blocks
-                if channels != self.model.channels or num_blocks != self.model.num_blocks:
-                    self.model = ChessResNet(channels=channels, num_blocks=num_blocks).to(self.device)
+                if channels != self.model.channels or num_blocks != self.model.num_blocks or detected_head != self.model.policy_head:
+                    self.model = ChessResNet(
+                        channels=channels,
+                        num_blocks=num_blocks,
+                        policy_head=detected_head,
+                    ).to(self.device)
                     self.model.eval()
 
             model_dict = self.model.state_dict()

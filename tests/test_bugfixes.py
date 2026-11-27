@@ -235,3 +235,81 @@ def test_train_py_cli_and_smoke_run(tmp_path):
     ckpt_path, latest_iter = find_latest_checkpoint(ckpt_dir, tag="new")
     assert latest_iter == 1
     assert ckpt_path is not None and os.path.exists(ckpt_path)
+
+
+def test_conv_policy_head_batched_mcts_and_reload(tmp_path):
+    from chess_rl.probes import run_detailed_concept_probes
+
+    net = TorchPolicyValueNet(channels=32, num_blocks=2, policy_head="conv")
+    b = Board()
+    priors, v, wdl = net.predict_board(b, return_wdl=True)
+    assert len(priors) == len(b.legal_moves())
+    assert abs(priors.sum() - 1.0) < 1e-5
+    assert -1.0 <= v <= 1.0
+
+    # Batched MCTS with virtual loss
+    mcts = MCTS(net, n_sims=24, use_graph=True, eval_batch_size=8, contempt=-0.2)
+    visits, rv = mcts.search(b)
+    assert visits.sum() == 24
+    assert -1.0 <= rv <= 1.0
+
+    # Save and reload into default-initialized TorchPolicyValueNet and AlphaZeroAgent
+    ckpt = tmp_path / "conv_test.pt"
+    net.save(str(ckpt))
+    reloaded = TorchPolicyValueNet()
+    reloaded.load(str(ckpt))
+    assert reloaded.policy_head == "conv"
+    assert reloaded.model.channels == 32
+    assert reloaded.model.num_blocks == 2
+
+    agent = AlphaZeroAgent(ckpt)
+    assert agent.model.policy_head == "conv"
+    assert agent.model.channels == 32
+
+    probe_summary = run_detailed_concept_probes(net, n_samples=40, seeds=(0, 1))
+    assert probe_summary["n_samples"] == 40
+    assert "material_balance" in probe_summary["concepts"]
+
+
+def test_ablation_runner_puzzles_and_ci():
+    from chess_rl.ablation_runner import TACTICAL_PUZZLES_20, score_ci_95
+
+    assert len(TACTICAL_PUZZLES_20) == 20
+    for name, fen, targets, cat in TACTICAL_PUZZLES_20:
+        b = chess.Board(fen)
+        assert b.is_valid(), name
+        for u in targets:
+            assert chess.Move.from_uci(u) in b.legal_moves
+
+    ci = score_ci_95(30, 5, 5)
+    assert ci["games"] == 40
+    assert ci["score_pct"] == 81.25
+    assert ci["margin_95_pct"] > 0.0
+
+
+def test_alphabeta_diverse_openings_and_stats():
+    import numpy as np
+    from chess_rl.evaluator import alphabeta_player, greedy_player, evaluate
+    from chess_rl.openings import get_diverse_opening_suite
+    from chess_rl.ablation_runner import compare_variants_stats
+
+    suite = get_diverse_opening_suite(count=100, seed=42)
+    assert len(suite) == 100
+    assert len({op.to_board().epd() for op in suite}) == 100
+
+    # AlphaBeta depth-2 should decisively beat Greedy over 6 diverse games
+    ab = alphabeta_player(depth=2, rng=np.random.RandomState(42))
+    gr = greedy_player(np.random.RandomState(42))
+    w, d, l = evaluate(ab, gr, games=6, max_plies=100, openings=suite[:3])
+    assert w >= 5 and l == 0
+
+    sig = compare_variants_stats(
+        base_scores=[80.0, 82.0, 78.0, 81.0, 79.0],
+        var_scores=[60.0, 62.0, 58.0, 61.0, 59.0],
+        base_wdl=(160, 0, 40),
+        var_wdl=(120, 0, 80),
+    )
+    assert sig["mean_diff_pct"] == -20.0
+    assert sig["paired_p"] < 0.001
+    assert sig["pooled_p"] < 0.001
+    assert sig["significant_p05"] is True

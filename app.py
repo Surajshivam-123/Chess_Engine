@@ -342,8 +342,9 @@ class AlphaZeroAnalyzer:
                     has_threat = any("aux_threat_conv" in k for k in state.keys())
                     self.is_enhanced_model = (has_wdl and has_mat and has_threat)
 
-                    # Infer architecture dimensions if checkpoint uses non-default size
+                    # Infer architecture dimensions if checkpoint uses non-default size or policy head
                     conv_w = state.get("conv_in.weight")
+                    detected_head = "conv" if "policy_q.weight" in state else "dense"
                     if conv_w is not None and conv_w.ndim == 4:
                         channels = int(conv_w.shape[0])
                         block_ids = {
@@ -352,8 +353,13 @@ class AlphaZeroAnalyzer:
                             if k.startswith("blocks.") and len(k.split(".")) > 2 and k.split(".")[1].isdigit()
                         }
                         num_blocks = (max(block_ids) + 1) if block_ids else net.model.num_blocks
-                        if channels != net.model.channels or num_blocks != net.model.num_blocks:
-                            net = TorchPolicyValueNet(channels=channels, num_blocks=num_blocks, device=self.device)
+                        if channels != net.model.channels or num_blocks != net.model.num_blocks or detected_head != net.policy_head:
+                            net = TorchPolicyValueNet(
+                                channels=channels,
+                                num_blocks=num_blocks,
+                                device=self.device,
+                                policy_head=detected_head,
+                            )
 
                     # Backward-compatible partial load: loads all matching layers without error
                     model_dict = net.model.state_dict()

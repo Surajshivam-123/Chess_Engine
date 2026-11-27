@@ -24,6 +24,7 @@
 # =============================================================================
 
 import inspect
+import math
 import numpy as np
 from chess_rl.engine import Board, move_to_uci
 from chess_rl.encoder import value_for_player
@@ -99,7 +100,7 @@ class Node:
             Score = (Q(s, a) + contempt * P_draw) + c_puct * P(s, a) * (sqrt(total_N) / (1 + N(s, a)))
         """
         total_n = sum(self.N.values())
-        sqrt_total = np.sqrt(max(1, total_n))
+        sqrt_total = math.sqrt(max(1, total_n))
 
         best_score = -1e9
         best_move = None
@@ -142,7 +143,7 @@ class MCTS:
     """
     def __init__(self, net, n_sims=50, c_puct=1.5, dirichlet_alpha=0.3,
                  dirichlet_eps=0.25, use_graph=True, contempt=0.0, rng=None,
-                 max_depth=120):
+                 max_depth=120, eval_batch_size=1):
         self.net = net
         self.n_sims = n_sims
         self.c_puct = c_puct
@@ -152,6 +153,7 @@ class MCTS:
         self.contempt = contempt
         self.rng = rng or np.random.RandomState()
         self.max_depth = max_depth
+        self.eval_batch_size = max(1, int(eval_batch_size))
         self.last_stats = {}
         self.last_root_wdl = None
 
@@ -207,74 +209,167 @@ class MCTS:
             priors = (1.0 - self.dirichlet_eps) * priors + self.dirichlet_eps * noise
         root.expand(priors)
 
-        for _ in range(self.n_sims):
-            node = root
-            path = [node]
-            moves_taken = []
-            depth = 0
+        can_batch = self.eval_batch_size > 1 and hasattr(self.net, "predict_boards_batch")
+        if not can_batch:
+            for _ in range(self.n_sims):
+                node = root
+                path = [node]
+                moves_taken = []
+                depth = 0
 
-            # 1. Selection: Walk down tree/graph using PUCT until an unexpanded or terminal leaf
-            # Depth is bounded by self.max_depth to prevent any possibility of infinite descent.
-            while node.is_expanded and not node.terminal and depth < self.max_depth:
-                # Contempt is defined from root player's perspective; negate on opponent plies (zero-sum)
-                ply_contempt = self.contempt if (depth % 2 == 0) else -self.contempt
-                move = node.select(self.c_puct, contempt=ply_contempt)
-                moves_taken.append(move)
-                depth += 1
+                # 1. Selection: Walk down tree/graph using PUCT until an unexpanded or terminal leaf
+                # Depth is bounded by self.max_depth to prevent any possibility of infinite descent.
+                while node.is_expanded and not node.terminal and depth < self.max_depth:
+                    # Contempt is defined from root player's perspective; negate on opponent plies (zero-sum)
+                    ply_contempt = self.contempt if (depth % 2 == 0) else -self.contempt
+                    move = node.select(self.c_puct, contempt=ply_contempt)
+                    moves_taken.append(move)
+                    depth += 1
 
-                if move not in node.children:
-                    next_board = node.board.push(move)
-                    b_key = (depth, next_board.key(), next_board.repetition_count(), next_board.halfmove >= 100)
+                    if move not in node.children:
+                        next_board = node.board.push(move)
+                        b_key = (depth, next_board.key(), next_board.repetition_count(), next_board.halfmove >= 100)
 
-                    # Research Gap 2: MCGS Transposition DAG linking at same depth level
-                    if self.use_graph and b_key in tt:
-                        child_node = tt[b_key]
-                        self.stats["transposition_hits"] += 1
-                        self.stats["saved_evals"] += 1
-                    else:
-                        child_node = Node(next_board, parent=node, move=move)
-                        if self.use_graph:
-                            tt[b_key] = child_node
-                    node.children[move] = child_node
+                        # Research Gap 2: MCGS Transposition DAG linking at same depth level
+                        if self.use_graph and b_key in tt:
+                            child_node = tt[b_key]
+                            self.stats["transposition_hits"] += 1
+                            self.stats["saved_evals"] += 1
+                        else:
+                            child_node = Node(next_board, parent=node, move=move)
+                            if self.use_graph:
+                                tt[b_key] = child_node
+                        node.children[move] = child_node
 
-                node = node.children[move]
-                path.append(node)
+                    node = node.children[move]
+                    path.append(node)
 
-            if len(moves_taken) > self.stats["max_depth"]:
-                self.stats["max_depth"] = len(moves_taken)
+                if len(moves_taken) > self.stats["max_depth"]:
+                    self.stats["max_depth"] = len(moves_taken)
 
-            # 2. Evaluation & Expansion: Evaluate leaf node
-            if node.terminal:
-                v = node.terminal_val
-            else:
-                if not node.is_expanded:
-                    if use_wdl:
-                        priors, v, leaf_wdl = self.net.predict_board(node.board, return_wdl=True)
-                        node.wdl = leaf_wdl
-                    else:
-                        priors, v = self.net.predict_board(node.board)
-                    node._leaf_v = float(v)
-                    node.expand(priors)
+                # 2. Evaluation & Expansion: Evaluate leaf node
+                if node.terminal:
+                    v = node.terminal_val
                 else:
-                    # Depth cap hit on an already-expanded node
-                    tot_n = sum(node.N.values())
-                    if tot_n > 0:
-                        v = float(sum(node.W.values()) / tot_n)
-                    elif node._leaf_v is not None:
-                        v = node._leaf_v
-                    else:
-                        _, v = self.net.predict_board(node.board)
+                    if not node.is_expanded:
+                        if use_wdl:
+                            priors, v, leaf_wdl = self.net.predict_board(node.board, return_wdl=True)
+                            node.wdl = leaf_wdl
+                        else:
+                            priors, v = self.net.predict_board(node.board)
                         node._leaf_v = float(v)
+                        node.expand(priors)
+                    else:
+                        # Depth cap hit on an already-expanded node
+                        tot_n = sum(node.N.values())
+                        if tot_n > 0:
+                            v = float(sum(node.W.values()) / tot_n)
+                        elif node._leaf_v is not None:
+                            v = node._leaf_v
+                        else:
+                            _, v = self.net.predict_board(node.board)
+                            node._leaf_v = float(v)
 
-            # 3. Backpropagation: Walk back up traversed path, inverting perspective at each ply
-            for i in range(len(moves_taken) - 1, -1, -1):
-                parent = path[i]
-                move = moves_taken[i]
-                parent_v = -v  # Perspective inversion: My win is opponent's loss
-                parent.N[move] += 1
-                parent.W[move] += parent_v
-                parent.Q[move] = parent.W[move] / parent.N[move]
-                v = parent_v
+                # 3. Backpropagation: Walk back up traversed path, inverting perspective at each ply
+                for i in range(len(moves_taken) - 1, -1, -1):
+                    parent = path[i]
+                    move = moves_taken[i]
+                    parent_v = -v  # Perspective inversion: My win is opponent's loss
+                    parent.N[move] += 1
+                    parent.W[move] += parent_v
+                    parent.Q[move] = parent.W[move] / parent.N[move]
+                    v = parent_v
+        else:
+            sims_done = 0
+            while sims_done < self.n_sims:
+                batch_k = min(self.eval_batch_size, self.n_sims - sims_done)
+                trajectories = []
+                pending_nodes = []
+                seen_pending = set()
+
+                for _ in range(batch_k):
+                    node = root
+                    path = [node]
+                    moves_taken = []
+                    depth = 0
+
+                    while node.is_expanded and not node.terminal and depth < self.max_depth:
+                        ply_contempt = self.contempt if (depth % 2 == 0) else -self.contempt
+                        move = node.select(self.c_puct, contempt=ply_contempt)
+                        moves_taken.append(move)
+                        depth += 1
+
+                        if move not in node.children:
+                            next_board = node.board.push(move)
+                            b_key = (depth, next_board.key(), next_board.repetition_count(), next_board.halfmove >= 100)
+                            if self.use_graph and b_key in tt:
+                                child_node = tt[b_key]
+                                self.stats["transposition_hits"] += 1
+                                self.stats["saved_evals"] += 1
+                            else:
+                                child_node = Node(next_board, parent=node, move=move)
+                                if self.use_graph:
+                                    tt[b_key] = child_node
+                            node.children[move] = child_node
+
+                        # Apply virtual loss (+1 visit, -1 value) along path for batch diversity
+                        node.N[move] += 1
+                        node.W[move] -= 1.0
+                        node.Q[move] = node.W[move] / node.N[move]
+
+                        node = node.children[move]
+                        path.append(node)
+
+                    if len(moves_taken) > self.stats["max_depth"]:
+                        self.stats["max_depth"] = len(moves_taken)
+
+                    trajectories.append((node, path, moves_taken))
+                    if not node.terminal and not node.is_expanded and id(node) not in seen_pending:
+                        seen_pending.add(id(node))
+                        pending_nodes.append(node)
+
+                if pending_nodes:
+                    eval_boards = [n.board for n in pending_nodes]
+                    batch_preds = self.net.predict_boards_batch(eval_boards, return_wdl=use_wdl)
+                    for n, pred in zip(pending_nodes, batch_preds):
+                        if use_wdl:
+                            priors, v, leaf_wdl = pred
+                            n.wdl = leaf_wdl
+                        else:
+                            priors, v = pred
+                        n._leaf_v = float(v)
+                        n.expand(priors)
+
+                for node, path, moves_taken in trajectories:
+                    # Revert virtual loss before actual backup
+                    for i in range(len(moves_taken)):
+                        parent = path[i]
+                        move = moves_taken[i]
+                        parent.N[move] -= 1
+                        parent.W[move] += 1.0
+                        parent.Q[move] = parent.W[move] / parent.N[move] if parent.N[move] > 0 else 0.0
+
+                    if node.terminal:
+                        v = node.terminal_val
+                    else:
+                        tot_n = sum(node.N.values())
+                        if node._leaf_v is not None and tot_n == 0:
+                            v = node._leaf_v
+                        elif tot_n > 0:
+                            v = float(sum(node.W.values()) / tot_n)
+                        else:
+                            v = 0.0
+
+                    for i in range(len(moves_taken) - 1, -1, -1):
+                        parent = path[i]
+                        move = moves_taken[i]
+                        parent_v = -v
+                        parent.N[move] += 1
+                        parent.W[move] += parent_v
+                        parent.Q[move] = parent.W[move] / parent.N[move]
+                        v = parent_v
+
+                sims_done += batch_k
 
         # Aggregate root statistics
         visits = np.array([root.N[m] for m in moves], dtype=np.int32)

@@ -111,13 +111,14 @@ CONCEPTS = {
 
 def generate_probe_dataset(n_samples=120, seed=42):
     """
-    Generates a diverse set of chess board positions across openings,
-    middlegames, tactical forks, and endgames.
+    Generates a deduplicated, shuffled set of diverse chess board positions across
+    openings, middlegames, tactical forks, and endgames.
     """
     rng = np.random.RandomState(seed)
     boards = []
+    seen_keys = set()
 
-    # Curated tactical seed positions
+    # Curated tactical, endgame, and opening seed positions
     seeds = [
         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
@@ -127,63 +128,69 @@ def generate_probe_dataset(n_samples=120, seed=42):
         "8/8/4k3/8/8/4K3/4P3/8 w - - 0 40",
         "8/5pk1/7p/8/8/5QP1/8/6K1 w - - 0 35",
         "6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1",
-        "r3k2r/pbppqppp/1pn2n2/4p3/1bPPP3/2N2N2/PP1BBPPP/R2QK2R w KQkq - 0 8"
+        "r3k2r/pbppqppp/1pn2n2/4p3/1bPPP3/2N2N2/PP1BBPPP/R2QK2R w KQkq - 0 8",
+        "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+        "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
     ]
 
     for s in seeds:
-        boards.append(Board(s))
+        b = Board(s)
+        if b.key() not in seen_keys:
+            seen_keys.add(b.key())
+            boards.append(b)
 
-    # Generate random rollouts to sample broad state variations
+    # Generate deduplicated rollouts up to 45 plies to capture endgames, checks, passed pawns
     while len(boards) < n_samples:
         b = Board(rng.choice(seeds))
-        plies = rng.randint(2, 25)
+        plies = rng.randint(2, 45)
         for _ in range(plies):
             moves = b.legal_moves()
             if not moves or b.is_game_over():
                 break
             b = b.push(moves[rng.choice(len(moves))])
-            if len(boards) < n_samples and rng.rand() < 0.6:
-                boards.append(b)
-        if len(boards) >= n_samples:
-            break
+            if len(boards) < n_samples and rng.rand() < 0.45:
+                k = b.key()
+                if k not in seen_keys:
+                    seen_keys.add(k)
+                    boards.append(b)
 
-    return boards[:n_samples]
+    perm = rng.permutation(len(boards))
+    return [boards[i] for i in perm[:n_samples]]
 
 # -----------------------------------------------------------------------------
 # 3. Layer Activation Extraction & Linear Probing
 # -----------------------------------------------------------------------------
 
-def extract_features_for_boards(net, boards):
+def extract_features_for_boards(net, boards, batch_size=128):
     """
-    Extracts Global Average Pooled activations from each network layer:
-      - trunk_in: (N, 64)
-      - block_1:  (N, 64)
-      - block_2:  (N, 64)
-      - block_3:  (N, 64)
-      - block_4:  (N, 64)
+    Extracts Global Average Pooled activations from each network layer
+    (trunk_in and block_1..block_N) in memory-bounded minibatches.
     """
     net.model.eval()
-    tensors = [encode_state(b) for b in boards]
-    x_batch = torch.from_numpy(np.array(tensors, dtype=np.float32)).to(net.device)
+    gap_chunks = {}
+    with torch.inference_mode():
+        for start in range(0, len(boards), batch_size):
+            chunk_boards = boards[start:start + batch_size]
+            tensors = [encode_state(b) for b in chunk_boards]
+            x_batch = torch.from_numpy(np.array(tensors, dtype=np.float32)).to(net.device)
+            activations = net.model.extract_layer_representations(x_batch)
+            for layer_name, tensor in activations.items():
+                gap = F.adaptive_avg_pool2d(tensor, (1, 1)).squeeze(-1).squeeze(-1).cpu().numpy()
+                gap_chunks.setdefault(layer_name, []).append(gap)
 
-    with torch.no_grad():
-        activations = net.model.extract_layer_representations(x_batch)
+    return {k: np.concatenate(v, axis=0) for k, v in gap_chunks.items()}
 
-    # Apply spatial Global Average Pooling over 8x8 squares
-    gap_features = {}
-    for layer_name, tensor in activations.items():
-        gap = F.adaptive_avg_pool2d(tensor, (1, 1)).squeeze(-1).squeeze(-1)
-        gap_features[layer_name] = gap.cpu().numpy()
-
-    return gap_features
-
-def fit_linear_probe(X, y, concept_type="classification", alpha=1.0, test_ratio=0.25):
+def fit_linear_probe(X, y, concept_type="classification", alpha=1.0, test_ratio=0.25, seed=None):
     """
     Fits a linear probe with L2 (Ridge) regularization and returns evaluation score:
       - Classification: Accuracy on holdout set.
       - Regression: R^2 correlation score on holdout set.
     """
     N = len(X)
+    if seed is not None:
+        perm = np.random.RandomState(seed).permutation(N)
+        X = X[perm]
+        y = y[perm]
     split_idx = int(N * (1.0 - test_ratio))
 
     X_train, X_test = X[:split_idx], X[split_idx:]
@@ -245,6 +252,49 @@ def run_concept_probes(net, boards=None, n_samples=100, concepts=None):
             results[concept_name][layer_name] = score
 
     return results
+
+
+def run_detailed_concept_probes(net, boards=None, n_samples=600, seeds=(0, 1, 2, 3, 4), concepts=None):
+    """
+    Runs multi-split linear probing with majority-class / mean-predictor baselines
+    and mean +/- std across holdout splits.
+    """
+    if boards is None:
+        boards = generate_probe_dataset(n_samples=n_samples, seed=42)
+    if concepts is None:
+        concepts = CONCEPTS
+
+    features = extract_features_for_boards(net, boards)
+    summary = {"n_samples": len(boards), "concepts": {}}
+
+    for concept_name, c_info in concepts.items():
+        y = np.array([c_info["fn"](b) for b in boards], dtype=np.float32)
+        ctype = c_info["type"]
+        if ctype == "classification":
+            pos_rate = float(np.mean(y >= 0.5))
+            majority_baseline = max(pos_rate, 1.0 - pos_rate)
+        else:
+            pos_rate = None
+            majority_baseline = 0.0  # Mean predictor R^2 = 0.0
+
+        layers_out = {}
+        for layer_name, X in features.items():
+            split_scores = [
+                fit_linear_probe(X, y, concept_type=ctype, seed=s)
+                for s in seeds
+            ]
+            layers_out[layer_name] = {
+                "mean": float(np.mean(split_scores)),
+                "std": float(np.std(split_scores)),
+            }
+
+        summary["concepts"][concept_name] = {
+            "type": ctype,
+            "positive_rate": pos_rate,
+            "baseline": float(majority_baseline),
+            "layers": layers_out,
+        }
+    return summary
 
 if __name__ == "__main__":
     net = TorchPolicyValueNet(device=DEVICE)

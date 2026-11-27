@@ -150,4 +150,70 @@ STANDARD_OPENINGS: List[OpeningPosition] = [
 
 def get_opening_suite(count: int = 20) -> List[OpeningPosition]:
     """Returns a subset or full opening suite up to `count` openings."""
-    return STANDARD_OPENINGS[:count]
+    if count <= len(STANDARD_OPENINGS):
+        return STANDARD_OPENINGS[:count]
+    return get_diverse_opening_suite(count=count, seed=42)
+
+
+def _material_balance(board: chess.Board) -> int:
+    vals = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9}
+    score = 0
+    for pt, v in vals.items():
+        score += v * (len(board.pieces(pt, chess.WHITE)) - len(board.pieces(pt, chess.BLACK)))
+    return score
+
+
+def get_diverse_opening_suite(count: int = 100, seed: int = 42) -> List[OpeningPosition]:
+    """
+    Deterministically builds `count` unique, balanced 8-to-10-ply opening positions
+    (first 20 from STANDARD_OPENINGS, followed by balanced 1-2 ply continuations
+    that keep |material_balance| <= 1 and avoid immediate game-over states).
+    Suitable for running 100-to-200 non-duplicate color-reversed evaluation games.
+    """
+    import random
+
+    suite: List[OpeningPosition] = list(STANDARD_OPENINGS)
+    if count <= len(suite):
+        return suite[:count]
+
+    rng = random.Random(seed)
+    seen_epds = {b.to_board().epd() for b in suite}
+    attempts = 0
+    max_attempts = count * 40
+
+    while len(suite) < count and attempts < max_attempts:
+        attempts += 1
+        base = STANDARD_OPENINGS[attempts % len(STANDARD_OPENINGS)]
+        b = base.to_board()
+        n_extra = 2 if (attempts % 3 != 0) else 1
+        extra_sans: List[str] = []
+        valid = True
+        for _ in range(n_extra):
+            legal = list(b.legal_moves)
+            if not legal or b.is_game_over(claim_draw=True):
+                valid = False
+                break
+            # Prefer non-checking / development / quiet moves so positions stay balanced
+            quiet = [m for m in legal if not b.gives_check(m)]
+            pool = quiet if quiet else legal
+            mv = rng.choice(pool)
+            extra_sans.append(b.san(mv))
+            b.push(mv)
+        if not valid or b.is_game_over(claim_draw=True):
+            continue
+        if abs(_material_balance(b)) > 1:
+            continue
+        epd = b.epd()
+        if epd in seen_epds:
+            continue
+        seen_epds.add(epd)
+        suite.append(
+            OpeningPosition(
+                eco=base.eco,
+                name=f"{base.name} (Var {len(suite) + 1})",
+                moves_san=f"{base.moves_san} + {' '.join(extra_sans)}",
+                fen=b.fen(),
+            )
+        )
+
+    return suite[:count]

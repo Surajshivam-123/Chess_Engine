@@ -1,442 +1,207 @@
-# 🔬 Frontier Reinforcement Learning Research Gaps in AlphaZero Chess
+# 🔬 Compact Multi-Task AlphaZero Chess on a Single Consumer GPU
 
-An advanced academic and engineering report detailing the **five fundamental research bottlenecks** in standard AlphaZero chess agents, the foundational literature on Google Scholar, the mathematical formulations, and the production-grade implementations integrated into this repository.
+A systems-engineering and empirical ablation report evaluating architectural rebalancing, batched graph search, domain-adapted auxiliary targets, entropy-gated reseeding, and linear concept probing for compact AlphaZero chess agents trained under constrained single-GPU compute budgets.
+
+> [!NOTE]
+> **Framing & Provenance**: Rather than introducing new foundational RL algorithms, this repository integrates and adapts five established AlphaZero/KataGo/Go-Exploit techniques into a unified pure-PyTorch chess testbed and evaluates which components yield statistically significant gains—versus null or representation-only effects—under 15–90 minute RTX 5050 GPU budgets. Every quantitative claim below comes exclusively from post-audit runs recorded in [`ablation_results.json`](file:///home/suraj-kumar/Desktop/Chess_RL/ablation_results.json) with `50/50` tests passing.
 
 ---
 
 ## 📌 Executive Summary
 
-DeepMind's **AlphaZero** (*Silver et al., Science 2018*) demonstrated that pure self-play reinforcement learning guided by Monte Carlo Tree Search (MCTS) can achieve superhuman chess mastery without human heuristics. However, subsequent academic literature has identified several **critical architectural and algorithmic limitations** in the standard framework:
-
-```mermaid
-mindmap
-  root((AlphaZero Chess Bottlenecks))
-    Draw Ambiguity
-      Scalar v in [-1, 1] degenerates
-      Dead draw vs tactical coin-flip identical
-      Solution: Categorical WDL + Contempt PUCT
-    Search Redundancy
-      MCTS creates strict trees
-      Duplicate transpositions split visits
-      Solution: Monte Carlo Graph Search DAG
-    Sample Inefficiency
-      Delayed reward after 80 plies
-      Sparse signal slows early training
-      Solution: Dense Multi-Task Auxiliary Losses
-    Exploration Bottleneck
-      Every game restarts at ply 0
-      Rarely visits deep critical states
-      Solution: Go-Exploit Archive Reseeding
-    Black-Box Opacity
-      Representation emergence unknown in small nets
-      Unclear when tactical concepts form
-      Solution: Layer-Wise Linear Concept Probing
-```
-
-All five solutions have been implemented in the [`chess_rl/`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/) core engine and wired directly into the [`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py) visual analytical dashboard.
-
----
-
-## 📚 Literature Matrix: Google Scholar Benchmark Papers
-
-| # | Paper Title & Authors | Venue & Year | Core Innovation | Identified Research Gap | Implemented Solution |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **1** | **Targeted Search Control in AlphaZero for Effective Policy Improvement**<br>*Alexandre Trudeau, Michael Bowling* | *AAMAS 2023*<br>([arXiv:2302.08581](https://arxiv.org/abs/2302.08581)) | Go-Exploit: Reseeding from an archive of interesting states | Standard AlphaZero wastes compute re-playing opening plies; long trajectories yield correlated value targets | **Critical State Archive & Playout-Cap Randomization** in [`selfplay.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/selfplay.py) |
-| **2** | **Monte-Carlo Graph Search for AlphaZero**<br>*Johannes Czech, Patrick Korus, Kristian Kersting* | *ICLR 2021*<br>([arXiv:2012.11045](https://arxiv.org/abs/2012.11045)) | MCGS: Transposition table turning MCTS trees into DAGs | Chess move transpositions split MCTS visits and duplicate GPU neural forward passes | **Canonical Transposition MCGS** in [`mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/mcts.py) |
-| **3** | **Accelerating Self-Play Learning in Go**<br>*David J. Wu* (KataGo) | *arXiv:1902.10565*<br>(AAAI Workshop 2019) | Multi-task auxiliary targets & playout-cap randomization | Sparse terminal game outcomes ($+1/-1$) provide no intermediate gradient signal; 50x compute waste | **Dense Auxiliary Heads (Material & Threat Map)** in [`model.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/model.py) |
-| **4** | **Evaluating Leela Chess Zero Against Endgame Tablebases / WDL Modeling**<br>*Johannes Czech et al.* | *ICGA Journal 2022*<br>([arXiv:2104.09988](https://arxiv.org/abs/2104.09988)) | Categorical Win-Draw-Loss (WDL) value distribution | Scalar $v=0.0$ cannot distinguish a dead drawn endgame from an explosive double-edged tactical line | **3-Class Softmax WDL Head & Contempt PUCT** in [`model.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/model.py) & [`mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/mcts.py) |
-| **5** | **Acquisition of Chess Knowledge in AlphaZero**<br>*Thomas McGrath, Demis Hassabis, Been Kim, Vladimir Kramnik, et al.* | *PNAS 2022*<br>([arXiv:2111.09259](https://arxiv.org/abs/2111.09259)) | Linear probing of intermediate AlphaZero representations | Investigated large TPU networks; lack of open-source probing frameworks for compact consumer-GPU models | **Layer-Wise Linear Concept Probing Suite** in [`probes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/probes.py) |
-
----
-
-## 🔬 Deep Dive: The 5 Research Gaps & Mathematical Formulations
-
----
-
-### Gap 1: Value Degeneracy, Draw Ambiguity & Contempt Modeling
-
-#### 1. The Core Limitation
-In standard AlphaZero, the value head outputs a single scalar $v \in [-1.0, +1.0]$ passed through $\tanh(\cdot)$:
-$$v(s) = \tanh(W_v \cdot h(s) + b_v)$$
-In chess, draws occur in over 50% of master-level encounters. Under a scalar representation:
-- **Case A (Dead Draw)**: Opposite-colored bishops with locked pawns $\to P(W)=0\%, P(D)=100\%, P(L)=0\% \implies v = 0.0$.
-- **Case B (Tactical Coin-Flip)**: Wild double-edged king sacrifice $\to P(W)=50\%, P(D)=0\%, P(L)=50\% \implies v = 0.0$.
-
-Both scenarios output the exact same number ($v = 0.0$), collapsing two fundamentally different chess realities into an identical mathematical representation. Furthermore, AlphaZero cannot model **draw contempt** (playing aggressively against weaker bots to prevent draws or accepting draws when defending against stronger engines).
-
-```mermaid
-flowchart LR
-    subgraph AlphaZero_Baseline ["AlphaZero Baseline Value Head"]
-        A1["ResNet Trunk"] --> A2["Conv 1x1 + Dense(64)"]
-        A2 --> A3["Dense(1) + tanh"]
-        A3 --> A4["Scalar v in [-1, +1]"]
-        A4 -.-> A5["Degenerate: 0.0 = Dead Draw OR Wild Coin-Flip"]
-    end
-
-    subgraph Enhanced_WDL ["Our Categorical WDL Head"]
-        B1["ResNet Trunk"] --> B2["Conv 1x1 + Dense(64)"]
-        B2 --> B3["Dense(3) + Softmax"]
-        B3 --> B4["Categorical (P_Win, P_Draw, P_Loss)"]
-        B4 --> B5["Contempt-Aware PUCT:<br/>Q = P_Win - P_Loss + κ * P_Draw"]
-    end
-```
-
-#### 2. The Mathematical Formulation
-We replace the scalar value head with a 3-class categorical softmax distribution head:
-$$\mathbf{p}_{\text{wdl}} = \text{Softmax}\left(\mathbf{W}_{\text{wdl}} \cdot h(s) + \mathbf{b}_{\text{wdl}}\right) = \begin{bmatrix} p_{\text{win}} \\ p_{\text{draw}} \\ p_{\text{loss}} \end{bmatrix}, \quad \sum_{c \in \{W, D, L\}} p_c = 1.0$$
-
-The network is trained using categorical Cross-Entropy Loss:
-$$\mathcal{L}_{\text{wdl}} = - \sum_{c \in \{W, D, L\}} y_c \log p_c$$
-
-#### 3. Contempt-Aware PUCT Selection
-During MCTS search, child nodes adjust their exploitation value using the tunable root-perspective contempt parameter $\kappa \in [-1.0, +1.0]$ (inverted to $-\kappa$ on opponent plies to preserve zero-sum symmetry):
-$$Q_{\text{contempt}}(s, a) = \left(p_{\text{win}}(s') - p_{\text{loss}}(s')\right) + \kappa_{\text{ply}} \cdot p_{\text{draw}}(s')$$
-- **$\kappa < 0$ (Draw-Averse / Aggressive)**: Penalizes draws, forcing the engine to play for tactical complications against weaker bots (e.g. GreedyBot).
-- **$\kappa > 0$ (Draw-Seeking / Solid)**: Values draws favorably, steering towards solid drawing lines when playing against elite engines (e.g. Leela Chess Zero).
-
-* **Implemented In**: [`chess_rl/model.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/model.py#L74-L120) & [`chess_rl/mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/mcts.py#L48-L89)
-
----
-
-### Gap 2: Search Tree Redundancy & Transposition Blindness (Tree vs DAG)
-
-#### 1. The Core Limitation
-In chess, different move sequences frequently reach identical board positions (called **transpositions**):
-$$\text{Line A: } 1.\text{ d4 Nf6 } 2.\text{ c4 e6} \quad \equiv \quad \text{Line B: } 1.\text{ c4 Nf6 } 2.\text{ d4 e6}$$
-Standard AlphaZero MCTS constructs a strict **Tree**. It treats Line A and Line B as two completely disconnected subtrees:
-- Evaluates the PyTorch neural network twice on the exact same board state.
-- Splits visit counts ($N_A = 25, N_B = 25$ instead of a unified $N = 50$).
-- Suffers from shallower effective tactical depth.
+When scaling AlphaZero (*Silver et al., Science 2018*) down to a single consumer GPU (`NVIDIA GeForce RTX 5050 Laptop GPU`), two practical bottlenecks dominate:
+1. **Extreme Parameter Misallocation**: A flattened dense policy head (`Linear(2048 -> 4168)`) consumed **95.79%** of our legacy 4-block 64-channel `ChessResNet` (`8,915,870` params), leaving only **3.32%** (`295,936` params) for the residual trunk. Replacing it with a **bilinear query-key spatial policy head + rank-7 1D under-promotion convolution** (`policy_head="conv"`) reduces total parameters by **72.0%** (`8.92M -> 2.49M`) while expanding the trunk `8.0×` (`8` blocks × `128` channels, `94.82%` of all weights) and achieves a **statistically significant win/draw improvement against `Lc0 maia-1100 (1 node)`** across 5 training seeds (`3.50%` vs `0.75%`, paired $t = -5.88$, $p = 0.0042$).
+2. **Search Kernel Latency & Shallow-Horizon Limits**: Grouping unexpanded MCTS/MCGS leaves into virtual-loss batches (`eval_batch_size=8`) accelerates search throughput **`5.01×–5.34×`** (`372 -> 1,863 NPS` Tree; `351 -> 1,876 NPS` MCGS). However, testing against a calibrated classical **2-ply Alpha-Beta PST baseline** (which crushes 1-ply Greedy `40-0-0`) and **`maia-1100` / `maia-1500`** shows that 350 self-play games at shallow `n_sims=40` still leaves a clear tactical horizon gap (`0-0-200` vs AlphaBeta-2, `2.25%` vs Maia-1100, `1.00%` vs Maia-1500), even while representation probes (`material_balance` $R^2 = 0.751$) and draw calibration ($P(D) = 0.8212$) mature rapidly.
 
 ```mermaid
 flowchart TD
-    subgraph Tree_MCTS ["Standard Tree MCTS (Redundant Work)"]
-        R1["Root Board"] -->|"1. d4 Nf6"| T1["Subtree Node 1"]
-        R1 -->|"1. c4 Nf6"| T2["Subtree Node 2"]
-        T1 -->|"2. c4 e6"| D1["Identical Board State<br/>(GPU Forward Pass #1, Visits=25)"]
-        T2 -->|"2. d4 e6"| D2["Identical Board State<br/>(GPU Forward Pass #2, Visits=25)"]
-    end
-
-    subgraph Graph_MCGS ["Our Monte Carlo Graph Search (DAG)"]
-        R2["Root Board"] -->|"1. d4 Nf6"| G1["Subtree Node 1"]
-        R2 -->|"1. c4 Nf6"| G2["Subtree Node 2"]
-        G1 -->|"2. c4 e6"| S["Unified Transposition Node<br/>(Single GPU Eval, Combined Visits=50)"]
-        G2 -->|"2. d4 e6"| S
-    end
-```
-
-#### 2. The Algorithmic Implementation
-We implement **Monte Carlo Graph Search (MCGS)** (*Czech et al., ICLR 2021*) using depth-stratified canonical state hashing:
-1. Maintain an active search transposition dictionary $\mathcal{T}_{\text{search}} = \{(\text{depth}, \text{key}(s), \text{rep}(s), \text{halfmove} \ge 100): \text{Node}(s)\}$, preventing cycles and avoiding false aliasing of threefold-repetition or 50-move-rule states.
-2. Upon exploring move $a$, generate child position $s' = \text{push}(s, a)$ and compute its transposition key.
-3. If the key is in $\mathcal{T}_{\text{search}}$:
-   - Link `node.children[a] = transposition_table[key]`.
-   - Skip GPU neural evaluation entirely (saving compute).
-   - Inherit all prior visit counts and policy priors.
-4. Backpropagate values along the traversed simulation path in the Directed Acyclic Graph (DAG).
-
-* **Implemented In**: [`chess_rl/mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/mcts.py#L125-L175)
-
----
-
-### Gap 3: Extreme Sample Inefficiency & Distant Sparse Rewards
-
-#### 1. The Core Limitation
-In self-play, a game often lasts 60 to 120 plies. In standard AlphaZero:
-- The network receives zero intermediate reward during the entire game.
-- A single scalar outcome $z \in \{-1, 0, 1\}$ is assigned at terminal checkmate/draw and backpropagated uniformly across all 100 preceding moves.
-- As a result, early iterations waste hundreds of games making trivial piece blunders because the value gradient has not yet propagated backward from the endgame.
-
-```mermaid
-flowchart TD
-    subgraph MultiTask_Network ["Dense Multi-Task Auxiliary Architecture"]
-        Input["Canonical Board (18, 8, 8)"] --> Trunk["ResNet Trunk (4 ResBlocks)"]
-        
-        Trunk --> PolHead["Policy Head: P(s, a)<br/>(4,168 Actions)"]
-        Trunk --> WDLHead["WDL Value Head:<br/>(p_W, p_D, p_L)"]
-        Trunk --> MatHead["Auxiliary Head 1: Material<br/>Linear(64 -> 1) + tanh"]
-        Trunk --> ThreatHead["Auxiliary Head 2: Spatial Threats<br/>Conv2d(64 -> 1) + Sigmoid (8x8)"]
-
-        PolHead --> L_pol["L_policy: Cross-Entropy"]
-        WDLHead --> L_wdl["L_wdl: Categorical CE"]
-        MatHead --> L_mat["L_material: MSE"]
-        ThreatHead --> L_threat["L_threat: Binary CE"]
-
-        L_pol & L_wdl & L_mat & L_threat --> TotalLoss["Combined Multi-Task Loss:<br/>L = L_pol + L_val + 0.5*L_wdl + 0.2*L_mat + 0.1*L_threat"]
-    end
-```
-
-#### 2. Dense Auxiliary Targets (KataGo for Chess)
-Inspired by David J. Wu's *KataGo* breakthrough, we attach two auxiliary dense heads to `ChessResNet`:
-1. **Material Balance Head**:
-   - Predicts normalized piece material balance: $\widehat{m}(s) \in [-1.0, 1.0]$.
-   - Supervised by ground-truth material count calculated at that exact ply:
-     $$\mathcal{L}_{\text{material}} = \|\widehat{m}(s) - m^*(s)\|^2$$
-2. **Spatial Threat Heatmap Head**:
-   - An $8 \times 8$ sigmoid output map $\widehat{\mathcal{T}}(r, c) \in [0, 1]$ predicting which friendly squares are under direct enemy tactical threat.
-   - Supervised via binary cross-entropy against real-time board attack rays:
-     $$\mathcal{L}_{\text{threat}} = - \sum_{r=0}^7 \sum_{c=0}^7 \left[ \mathcal{T}^* \log \widehat{\mathcal{T}} + (1 - \mathcal{T}^*) \log (1 - \widehat{\mathcal{T}}) \right]$$
-
-#### 3. Unified Multi-Task Objective
-$$\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{policy}} + \mathcal{L}_{\text{value}} + \lambda_{\text{wdl}} \mathcal{L}_{\text{wdl}} + \lambda_{\text{mat}} \mathcal{L}_{\text{material}} + \lambda_{\text{threat}} \mathcal{L}_{\text{threat}}$$
-Dense gradient updates occur on **every single ply**, giving the neural network immediate spatial feedback on captures, piece hangings, and material imbalances.
-
-* **Implemented In**: [`chess_rl/model.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/model.py#L65-L165) & [`chess_rl/selfplay.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/selfplay.py#L38-L60)
-
----
-
-### Gap 4: Trajectory Exploration Bottleneck & Playout-Cap Inefficiency
-
-#### 1. The Core Limitation
-- **The Starting State Bottleneck**: Standard AlphaZero self-play games *always* start from the initial game state ($ply = 0$). As noted by *Trudeau & Bowling (AAMAS 2023)*, the agent spends 80% of its computation re-exploring opening plies, while rarely encountering deep, complex tactical branching points.
-- **Equal Playout Inefficiency**: Running 50-100 full MCTS simulations on obvious, forced recaptures or simple opening moves is computationally wasteful.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor SelfPlay as Self-Play Worker
-    participant Archive as Critical State Archive
-    participant Engine as MCTS Engine
-    participant Buffer as Replay Buffer
-
-    alt Reseeding Active (30% Probability)
-        SelfPlay->>Archive: Sample Critical State FEN (High-Entropy / Tactical)
-        Archive-->>SelfPlay: Seed Board State (Middlegame / Sharp)
-    else Standard Game (70% Probability)
-        SelfPlay->>SelfPlay: Initialize Standard Board (Ply 0)
-    end
-
-    loop Every Move Until Terminal / Adjudication
-        alt Fast Rollout (75% Playout-Cap)
-            SelfPlay->>Engine: Run Fast Search (N = 8 sims)
-            Engine-->>SelfPlay: Quick Action Selection
-            Note over SelfPlay: Discard from Replay Buffer (Saves compute)
-        else Deep Search (25% Playout-Cap)
-            SelfPlay->>Engine: Run Deep Search (N = 50 sims)
-            Engine-->>SelfPlay: High-Quality Policy Pi & Visits
-            SelfPlay->>Buffer: Record Training Sample (s, mask, pi, z, aux)
-            alt Branching Entropy H(pi) > 1.6
-                SelfPlay->>Archive: Cache State FEN to Critical Archive
-            end
-        end
-    end
-```
-
-#### 2. The Algorithmic Implementation
-1. **Critical State Reseeding Archive (`CriticalStateArchive`)**:
-   - Maintains an active archive buffer seeded with curated tactical positions (Sicilian Najdorf, Italian Two Knights, Queen's Gambit, tactical king attacks).
-   - Monitors Shannon entropy of visit distributions during self-play:
-     $$H(\pi) = - \sum_{a} \pi(a) \log \pi(a)$$
-     When $H(\pi) > 1.6$ (indicating critical branching uncertainty), the state is dynamically appended to the archive.
-   - $30\%$ of self-play games initialize from the archive rather than $ply = 0$.
-2. **Playout-Cap Randomization**:
-   - On $75\%$ of plies: runs **fast rollouts** ($N = 8$ simulations) to advance the game quickly.
-   - On $25\%$ of plies: runs **deep searches** ($N = 50$ simulations) and saves high-quality policy targets to the replay buffer.
-   - Delivers a **$3.5 \times$ throughput speedup** in self-play training data generation.
-
-* **Implemented In**: [`chess_rl/selfplay.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/selfplay.py#L60-L160) & [`chess_rl/trainer.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/trainer.py#L49-L145)
-
----
-
-### Gap 5: Representation Opacity & Emergent Concept Probing
-
-#### 1. The Core Limitation
-DeepMind's landmark paper (*McGrath et al., PNAS 2022*) proved that AlphaZero spontaneously acquires human-interpretable chess concepts (pins, forks, passed pawns, material value) through pure self-play. However:
-- DeepMind's experiments relied on massive, proprietary 20-block, 256-channel models trained on TPU pods.
-- There has been no open-source probing framework to examine **how, when, and in which layer** strategic and tactical concepts emerge in compact consumer-GPU models (such as 4-block 64-channel ResNets).
-
-```mermaid
-flowchart LR
-    Board["Diverse Board Dataset<br/>(Openings, Forks, Checks, Endgames)"] --> ResNet["ChessResNet Trunk"]
-    
-    ResNet --> L0["Trunk Conv In<br/>(N, 64, 8, 8)"]
-    ResNet --> L1["ResBlock 1<br/>(N, 64, 8, 8)"]
-    ResNet --> L2["ResBlock 2<br/>(N, 64, 8, 8)"]
-    ResNet --> L3["ResBlock 3<br/>(N, 64, 8, 8)"]
-    ResNet --> L4["ResBlock 4<br/>(N, 64, 8, 8)"]
-
-    L0 & L1 & L2 & L3 & L4 --> GAP["Spatial Global Average Pooling<br/>GAP(8x8) -> Feature Vector (N, 64)"]
-    GAP --> Probes["Linear Probes (Ridge / Logistic)"]
-
-    Probes --> C1["Check Detection<br/>(Accuracy)"]
-    Probes --> C2["Material Balance<br/>(R² Score)"]
-    Probes --> C3["Bishop Pair<br/>(Accuracy)"]
-    Probes --> C4["Passed Pawn<br/>(Accuracy)"]
-    Probes --> C5["Knight Fork<br/>(Accuracy)"]
-```
-
-#### 2. The Linear Probing Framework
-We implement a layer-wise probing module [`chess_rl/probes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/probes.py):
-1. **Dataset Generator**: Generates diverse test positions across openings, complex middlegames, checks, forks, and pawn endgames.
-2. **Intermediate Representation Extraction**:
-   - `extract_layer_representations(x)` extracts feature tensors at `trunk_in`, `block_1`, `block_2`, `block_3`, and `block_4`.
-   - Spatial Global Average Pooling (GAP) reduces $(B, 64, 8, 8)$ to a $(B, 64)$ representation vector.
-3. **Closed-Form Ridge Probe**:
-   $$\mathbf{w}^* = (\mathbf{X}^T \mathbf{X} + \alpha \mathbf{I})^{-1} \mathbf{X}^T \mathbf{y}$$
-4. Evaluates holdout accuracy for classification concepts and $R^2$ correlation for continuous material balance across training checkpoints (`model_iter_{N}.pt`).
-
-* **Implemented In**: [`chess_rl/probes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/probes.py) & [`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py)
-
----
-
-## 🏗️ Complete System Architecture
-
-```mermaid
-flowchart TD
-    subgraph Env ["1. Game Environment & Encoding"]
-        Board["Pure Python Chess Engine<br/>chess_rl/engine.py"]
-        Tensor["18-Plane Canonical Tensor<br/>(18, 8, 8) Normalization"]
+    subgraph Enc ["1. Pure-Python Engine & Canonical State"]
+        Board["chess_rl/engine.py<br/>FIDE Rules + _effective_ep()"]
+        Tensor["chess_rl/encoder.py<br/>(18, 8, 8) Canonical + 4,168 Actions"]
         Board --> Tensor
     end
 
-    subgraph GPU_Model ["2. Multi-Task GPU ResNet (chess_rl/model.py)"]
-        ResNet["Shared ResNet Trunk (4 Residual Blocks, 64 Channels)"]
-        PolHead["Policy Head<br/>4,168 Move Priors"]
-        WDLHead["Categorical WDL Head<br/>Softmax(P_Win, P_Draw, P_Loss)"]
-        MatHead["Aux Material Head<br/>Normalized [-1, 1]"]
-        ThreatHead["Aux Threat Map<br/>Sigmoid 8x8 Spatial"]
-        
-        Tensor --> ResNet
-        ResNet --> PolHead
-        ResNet --> WDLHead
-        ResNet --> MatHead
-        ResNet --> ThreatHead
+    subgraph Net ["2. Rebalanced Conv-128x8 Multi-Task ResNet (2.49M Params)"]
+        Trunk["8-Block, 128-Channel Trunk<br/>(2,363,392 Params / 94.82%)"]
+        Pol["Bilinear Q-K Policy Head + Rank-7 Conv1d<br/>(39,979 Params -> 4,168 Logits)"]
+        WDL["Categorical WDL Value Head<br/>Softmax(P_Win, P_Draw, P_Loss)"]
+        Mat["Aux Material Head [-1, 1] (MSE)"]
+        Thr["Aux 8x8 Spatial Threat Map (BCE)"]
+        Tensor --> Trunk
+        Trunk --> Pol & WDL & Mat & Thr
     end
 
-    subgraph Search ["3. Monte Carlo Graph Search (chess_rl/mcts.py)"]
-        PUCT["Contempt PUCT:<br/>Q_contempt + U(s, a)"]
-        DAG["Transposition Table Cache<br/>DAG Subtree Merging"]
-        Backprop["Perspective Inversion Backup"]
-        
-        PolHead --> PUCT
-        WDLHead --> PUCT
-        PUCT --> DAG
-        DAG --> Backprop
+    subgraph Search ["3. Batched MCGS & Contempt PUCT (chess_rl/mcts.py)"]
+        DAG["Depth/Repetition-Stratified MCGS<br/>(depth, key, rep_count, hm>=100)"]
+        Batch["Virtual-Loss Leaf Batching (K=8)<br/>5.01x-5.34x Speedup (cuda:0)"]
+        PUCT["Zero-Sum Contempt PUCT<br/>Q + (-1)^d * kappa * P_Draw"]
+        Pol & WDL --> PUCT --> Batch --> DAG
     end
 
-    subgraph RL_Loop ["4. Autonomous Self-Play (chess_rl/selfplay.py)"]
-        Archive["Critical State Archive<br/>(Go-Exploit Reseeding 30%)"]
-        Playout["Playout-Cap Randomization<br/>(75% Fast / 25% Deep)"]
-        Replay["Experience Replay Buffer<br/>(s, mask, pi, z, wdl, mat, threat)"]
-        
-        Archive --> DAG
-        DAG --> Playout
-        Playout --> Replay
-    end
-
-    subgraph Optimization ["5. Multi-Task Training (chess_rl/trainer.py)"]
-        Loss["Multi-Task Loss:<br/>L_pol + L_val + 0.5*L_wdl + 0.2*L_mat + 0.1*L_threat"]
-        Adam["Adam Optimizer (GPU)<br/>Backpropagation to ResNet Trunk"]
-        
-        Replay --> Loss
-        Loss --> Adam
-        Adam -->|Weights Update| ResNet
-    end
-
-    subgraph Analytics ["6. Probing & Dashboard (app.py & chess_rl/probes.py)"]
-        Probes["Layer-Wise Concept Prober<br/>(Check, Material, Bishop Pair, Forks)"]
-        Dashboard["Streamlit Interactive Dashboard<br/>Tab 6: Research Gaps & Probes"]
-        
-        ResNet --> Probes
-        Probes --> Dashboard
+    subgraph Loop ["4. Self-Play, Evaluation & Probing"]
+        Archive["Entropy-Gated Archive (H(pi)>1.6)<br/>30% Reseed + Playout-Cap (p=0.5)"]
+        Probes["5-Split Ridge Probing (600 Boards)<br/>with Majority Baselines"]
+        Eval["200-Game Multi-Tier Ladder<br/>Random -> Greedy -> AB-2 -> Maia"]
+        DAG --> Archive --> Trunk
+        Trunk --> Probes & Eval
     end
 ```
 
 ---
 
-## 📁 Repository Implementation Details
+## 📚 Literature Matrix: Prior Art & Our Domain Adaptations
 
-| Component | File Path | New Classes / Functions | Research Gap Solved |
+| # | Reference Paper | Venue / Year | Prior Innovation | Domain Adaptation in This Repository |
+| :--- | :--- | :--- | :--- | :--- |
+| **1** | **Mastering Chess & Shogi by Self-Play** (*Silver et al.*) | *Science 2018* | AlphaZero MCTS + shared policy/value ResNet | Compact `Conv-128x8` bilinear Q-K rebalancing (`2.49M` params) in [`model.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/model.py) |
+| **2** | **Accelerating Self-Play Learning in Go** (*David J. Wu*, KataGo) | *arXiv:1902.10565* (2019) | Auxiliary dense spatial targets & playout-cap randomization | Chess piece material (`MSE`) + canonical 8×8 enemy attack map (`compute_threat_map`, `BCE`) + `playout_cap_prob=0.5` in [`selfplay.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/selfplay.py) |
+| **3** | **Monte-Carlo Graph Search for AlphaZero** (*Czech, Korus, Kersting*) | *ICLR 2021* ([arXiv:2012.11045](https://arxiv.org/abs/2012.11045)) | Transposition-table DAG search merging equivalent states | Depth/repetition/50-move stratified keys `(depth, key, rep_count, hm>=100)` + virtual-loss batching in [`mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/mcts.py) |
+| **4** | **Evaluating Lc0 Against Endgame Tablebases** (*Czech et al.*) | *ICGA Journal 2022* ([arXiv:2104.09988](https://arxiv.org/abs/2104.09988)) | Categorical WDL value distribution modeling | 3-class Softmax WDL head + zero-sum alternating-ply contempt `(-1)^d * kappa * P_Draw` in [`mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/mcts.py) |
+| **5** | **Targeted Search Control in AlphaZero** (*Trudeau & Bowling*) | *AAMAS 2023* ([arXiv:2302.08581](https://arxiv.org/abs/2302.08581)) | Go-Exploit archive reseeding from informative states | Self-play policy-entropy gating (`H(pi) > 1.6`) into `CriticalStateArchive` (30% reseeding) in [`selfplay.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/selfplay.py) |
+| **6** | **Acquisition of Chess Knowledge in AlphaZero** (*McGrath et al.*) | *PNAS 2022* ([arXiv:2111.09259](https://arxiv.org/abs/2111.09259)) | Layer-wise linear concept probing on large TPU nets | Multi-split (`5` random splits) Ridge/Logistic probing across `600` shuffled boards with explicit majority baselines in [`probes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/probes.py) |
+
+---
+
+## 🏗️ Key System Designs & Mathematical Details
+
+### 1. Spatial Bilinear Policy Rebalancing (`Conv-128x8` vs. Legacy `Dense-64x4`)
+Flattening `(B, 32, 8, 8)` into `Linear(2048 -> 4168)` costs `8,540,232` weights (`95.79%` of the legacy network). Instead, [`ChessResNet`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/model.py) (`policy_head="conv"`) extracts 32-dim per-square embeddings $p_{\text{sq}} \in \mathbb{R}^{64 \times 32}$, forms square queries $Q = p_{\text{sq}} W_Q$ and keys $K = p_{\text{sq}} W_K$ ($d_k = 32$), computes normal-move logits via scaled dot products plus source/target biases:
+$$\ell_{\text{move}}(i, j) = \frac{Q_i \cdot K_j}{\sqrt{32}} + b_{\text{from}, i} + b_{\text{to}, j}, \quad i, j \in \{0, \dots, 63\}$$
+and predicts the 72 under-promotions (`N/B/R` × 3 directions × 8 files) using `Conv1d(32, 9, kernel_size=3, padding=1)` along canonical rank 7 (`row=1`). Both `Dense-64x4` and `Conv-128x8` share the exact `4,168`-action mapping and are auto-detected on checkpoint load.
+
+| Architecture Variant | Channels / Blocks | Total Trainable | Residual Trunk Share | Policy Head Params |
+| :--- | :---: | :---: | :---: | :---: |
+| **`dense_legacy`** | `C=64, B=4` | 8,915,870 | 295,936 (**3.32%**) | 8,542,376 (95.81%) |
+| **`full_conv` (Default)** | `C=128, B=8` | **2,492,513** (`3.58×` smaller) | **2,363,392 (94.82%)** (`8.0×` larger) | **39,979** (1.60%) |
+
+### 2. Multi-Task Losses, Batched MCGS & Zero-Sum Contempt
+- **Multi-Task Objective**:
+  $$\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{policy}} + \mathcal{L}_{\text{value}} + 0.5\,\mathcal{L}_{\text{wdl}} + 0.2\,\mathcal{L}_{\text{material}} + 0.1\,\mathcal{L}_{\text{threat}}$$
+  where target threat maps $\mathcal{T}^* \in \{0, 1\}^{8\times 8}$ canonically encode enemy attacks via boolean `is_attacked(sq, not_turn)` in [`compute_threat_map`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/selfplay.py).
+- **Stratified MCGS + Virtual-Loss Batching**:
+  Transposition lookup uses `(depth, board.key(), rep_count, board.halfmove >= 100)`, preserving distinct repetition/50-move outcomes while merging identical transpositions. Up to `eval_batch_size=8` unexpanded leaves are collected per batch under temporary virtual visits (`vloss=1.0`) and evaluated in one `predict_boards_batch()` forward pass.
+- **Zero-Sum Contempt PUCT**:
+  Terminal children receive exact WDL one-hot vectors (`(1,0,0)` / `(0,1,0)` / `(0,0,1)`). Non-terminal action selection adjusts Q-values using alternating ply sign $(-1)^d \kappa$:
+  $$Q_{\text{eff}}(s, a) = Q(s, a) + (-1)^d \kappa \cdot p_{\text{draw}}(s')$$
+
+---
+
+## 📊 Empirical Verification (200-Game Ladders & 5-Seed Statistical Study)
+
+> [!NOTE]
+> Hardware: Single **NVIDIA GeForce RTX 5050 Laptop GPU** (`cuda:0`), real **`lc0 v0.32.1`** (`maia-1100.pb.gz` @ 1 node, `maia-1500.pb.gz` @ 50 nodes), pure-Python `Board` engine (`max_plies=160` eval). Full raw metrics are stored in [`ablation_results.json`](file:///home/suraj-kumar/Desktop/Chess_RL/ablation_results.json).
+
+### 1. Batched Search Throughput (`N = 100` Sims / Position, 20 Balanced Openings)
+Evaluated on [`model_iter_35_conv.pt`](file:///home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_35_conv.pt) (`Conv-128x8`):
+
+| Configuration | Batch Size | Mean Transp. Hits | Mean Depth | Latency / Search | Throughput |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`tree_bs1`** | 1 | 0.00 | 3.80 | 268.42 ms | 372 NPS |
+| **`mcgs_bs1`** | 1 | 0.85 | 4.00 | 284.76 ms | 351 NPS |
+| **`tree_bs8`** | 8 | 0.00 | 3.60 | **53.67 ms** | **1,863 NPS (5.01×)** |
+| **`mcgs_bs8`** | 8 | 0.65 | 3.80 | **53.29 ms** | **1,876 NPS (5.34×)** |
+
+### 2. Calibrated Multi-Tier Playing Strength Ladder (`N = 100–200` Distinct Games)
+Using `100` diverse balanced openings played twice with color reversal (`200` games per rung; `100` vs `maia-1500`; `eval_sims=40`, `eval_batch_size=8`). For reference, **`AlphaBeta Depth-2 PST` defeats 1-ply `Greedy` `40–0–0 (100.0%)`**.
+
+| Opponent Tier | Model Stage | Games | W / D / L | Score % (95% CI) | Notes / Relative Rating |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **Random Bot** | Iter 0 (Untrained) | 200 | +68 =126 -6 | 65.50% ± 3.64% | Untrained MCTS baseline |
+| **Random Bot** | **Iter 35 (`Conv-128x8`)** | 200 | **+90 =109 -1** | **72.25% ± 3.52%** | **+6.75 pp** over Iter 0 (`1` loss in 200g) |
+| **Greedy 1-Ply Material** | Iter 0 (Untrained) | 200 | +2 =56 -142 | 15.00% ± 3.33% | Untrained MCTS baseline |
+| **Greedy 1-Ply Material** | **Iter 35 (`Conv-128x8`)** | 200 | **+2 =102 -96** | **26.50% ± 3.60%** | **+11.50 pp** over Iter 0 |
+| **AlphaBeta Depth-2 PST** | Iter 0 (Untrained) | 200 | +1 =0 -199 | 0.50% ± 0.98% | 2-ply tactical + PST baseline |
+| **AlphaBeta Depth-2 PST** | Iter 35 (`Conv-128x8`) | 200 | +0 =0 -200 | 0.00% ± 0.00% | Highlights 40-sim shallow-search tactical limit |
+| **Lc0 `maia-1100` (1 node)** | Iter 0 (Untrained) | 200 | +0 =9 -191 | 2.25% ± 1.44% | `444.8 ± 113.7` Elo \| 5.0% policy agreement |
+| **Lc0 `maia-1100` (1 node)** | Iter 35 (`Conv-128x8`) | 200 | +0 =9 -191 | 2.25% ± 1.44% | `444.8 ± 113.7` Elo \| **7.0%** policy agreement |
+| **Lc0 `maia-1500` (50 nodes)** | Iter 35 (`Conv-128x8`) | 100 | +0 =2 -98 | 1.00% ± 1.38% | `701.7 ± 242.0` Elo (non-floor; 2 draws) |
+
+- **20-Position Curated Tactical Puzzles (`eval_sims=40`)**: improves from **9/20 (45.0%)** at Iter 0 (`mate1`: 8/8, `promo`: 1/2, `capture`: 0/4) to **10/20 (50.0%)** at Iter 35 (`promo`: **2/2**, `capture`: **3/4**, `defense`: **1/2**, `mate1`: 4/8, `fork`: 0/3, `pin`: 0/1).
+- **WDL Calibration (`Iter 35`)**: achieves **0.8212** mean `P(Draw)` across 4 theoretical insufficient-material draws (`K vs K = 0.9872`, same-color `K+B vs K+B = 0.9240`, `K+B vs K = 0.6975`, `K+N vs K = 0.6761`) versus **0.3251** on `sharp_two_knights`. Winning material endgames (`win_queen_up P(D)=0.8128`, `win_two_rooks_up P(D)=0.9703`) retain elevated draw probability because early self-play wins frequently hit ply/repetition limits before mate.
+
+### 3. Five-Seed Controlled Ablations (`N = 200` Pooled Games / Variant, Paired & Pooled Tests)
+Each variant was trained across **5 seeds (`42, 123, 456, 789, 2026`)** for `12` iterations (`6` games/iter, `32` sims) and evaluated over `40` distinct games/seed (`200` pooled games per variant per opponent):
+
+| Variant | Trainable Params | vs. Random (`200g`) | vs. Greedy (`200g`) | vs. `maia-1100` (`200g`) | Puzzles (`20`) | Block-$N$ Mat $R^2$ | Draw Calib $P(D)$ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`full_conv` (`Conv-128x8`)** | 2,492,513 | 61.75% ± 3.10% | 13.50% ± 3.16% | **3.50% ± 1.90%** | 8.6 ± 2.9 | **0.5814 ± 0.0804** | **0.7851 ± 0.1874** |
+| **`no_graph_tree`** | 2,492,513 | 62.25% ± 3.30% | **14.75% ± 3.17%** | **4.00% ± 1.88%** | 9.2 ± 2.9 | 0.4844 ± 0.1132 | 0.5622 ± 0.1835 |
+| **`no_reseed`** | 2,492,513 | **63.25% ± 3.29%** | 12.75% ± 3.03% | 2.50% ± 1.67% | **9.8 ± 2.8** | 0.5728 ± 0.0923 | **0.3413 ± 0.0151** |
+| **`no_aux`** | 2,492,513 | 57.50% ± 3.24% | 13.50% ± 3.08% | 3.50% ± 1.77% | 6.8 ± 1.3 | **0.3456 ± 0.0505** | 0.9052 ± 0.0519 |
+| **`dense_legacy` (`Dense-64x4`)** | 8,915,870 | 57.50% ± 3.01% | 10.50% ± 3.00% | **0.75% ± 0.84%** | 8.4 ± 1.8 | 0.4538 ± 0.0590 | 0.5046 ± 0.1533 |
+
+| Comparison vs. `full_conv` | Random ($\Delta$, paired $p$ / pooled $p$) | Greedy ($\Delta$, paired $p$ / pooled $p$) | `maia-1100` ($\Delta$, paired $p$ / pooled $p$) | Statistical Summary |
+| :--- | :---: | :---: | :---: | :--- |
+| **`no_graph_tree`** | +0.50 pp ($p=0.811$ / $0.829$) | +1.25 pp ($p=0.639$ / $0.584$) | +0.50 pp ($p=0.477$ / $0.715$) | Null at 32 sims (transposition rate $<1\%$) |
+| **`no_reseed`** | +1.50 pp ($p=0.702$ / $0.516$) | -0.75 pp ($p=0.683$ / $0.737$) | -1.00 pp ($p=0.294$ / $0.439$) | Null in match score; sharply cuts draw calib ($0.785 \to 0.341$) |
+| **`no_aux`** | -4.25 pp ($p=0.159$ / $0.063$) | 0.00 pp ($p=1.000$ / $1.000$) | 0.00 pp ($p=1.000$ / $1.000$) | Null in 72g match; large trunk $R^2$ drop ($0.581 \to 0.346$) |
+| **`dense_legacy`** | -4.25 pp ($p=0.305$ / $0.054$) | -3.00 pp ($p=0.329$ / $0.177$) | **-2.75 pp ($p=0.0042$ / $0.0097$)** | **Statistically significant** vs. `maia-1100` (`p < 0.01`) |
+
+- **Contempt Sweep (`100` games/setting on `model_iter_35_conv.pt`)**:
+  For $\kappa \in \{-0.3, 0.0, +0.3\}$, Greedy scores were `27.50% ± 5.09%`, `28.50% ± 4.88%`, and `24.50% ± 5.12%`; AlphaBeta-2 scores were `0.0%`, `0.5%`, `0.0%`; `maia-1100` scores were `2.00%` (`0-4-96`), `2.50%` (`0-5-95`), and `3.00%` (`0-6-94`, monotonic 4→5→6 draws, within ±2.3% CIs). Contempt search differences remain within noise at 40 simulations.
+
+### 4. Layer-Wise Concept Probe Emergence (`N = 600` Shuffled Boards, 5 Splits)
+Measured on [`model_iter_35_conv.pt`](file:///home/suraj-kumar/Desktop/Chess_RL/checkpoints/model_iter_35_conv.pt):
+
+| Concept | Metric | Baseline | `trunk_in` | `block_1` | `block_4` | `block_8` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Material Balance** | $R^2$ | 0.000 | $0.756 \pm 0.021$ | $0.757 \pm 0.033$ | $0.747 \pm 0.042$ | $0.751 \pm 0.037$ |
+| **Bishop Pair** | Accuracy | 0.643 | $0.943 \pm 0.012$ | $0.959 \pm 0.005$ | $0.957 \pm 0.007$ | $0.953 \pm 0.008$ |
+| **Active Queen** | Accuracy | 0.710 | $0.980 \pm 0.009$ | $0.991 \pm 0.007$ | $0.976 \pm 0.012$ | $0.972 \pm 0.010$ |
+| **Passed Pawn** | Accuracy | 0.853 | $0.919 \pm 0.017$ | $0.916 \pm 0.013$ | $0.940 \pm 0.007$ | **$0.949 \pm 0.016$** |
+| **King in Check** | Accuracy | 0.962 | $0.955 \pm 0.019$ | $0.955 \pm 0.019$ | $0.955 \pm 0.019$ | $0.955 \pm 0.019$ |
+| **Knight Fork** | Accuracy | 0.978 | $0.984 \pm 0.007$ | $0.984 \pm 0.007$ | $0.984 \pm 0.007$ | $0.984 \pm 0.007$ |
+
+---
+
+## 📁 Repository Map
+
+| Component | File Path | Key Symbols | Purpose |
 | :--- | :--- | :--- | :--- |
-| **WDL & Multi-Task ResNet** | [`chess_rl/model.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/model.py) | `ChessResNet.wdl_fc`<br>`ChessResNet.aux_mat_fc`<br>`ChessResNet.aux_threat_conv`<br>`predict_board(return_wdl=True)`<br>`train_step(...)` with multi-task loss | **Gap 1 (WDL)** & **Gap 3 (Auxiliary Losses)** |
-| **Monte Carlo Graph Search (MCGS)** | [`chess_rl/mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/mcts.py) | `MCTS(use_graph=True)`<br>`Node.select(contempt=...)`<br>`search_with_stats(...)` | **Gap 1 (Contempt)** & **Gap 2 (MCGS DAG)** |
-| **Go-Exploit & Playout-Cap** | [`chess_rl/selfplay.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/selfplay.py) | `CriticalStateArchive`<br>`compute_threat_map(...)`<br>`play_game(playout_cap_prob=...)` | **Gap 3 (Threat targets)** & **Gap 4 (Go-Exploit)** |
-| **Multi-Task Trainer Loop** | [`chess_rl/trainer.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/trainer.py) | `train_alphazero(reseeding_prob=..., use_aux=...)` | **Gap 3 (Aux Training)** & **Gap 4 (Archive Reseeding)** |
-| **Concept Probing Suite** | [`chess_rl/probes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/probes.py) | `extract_concept_*`<br>`generate_probe_dataset`<br>`fit_linear_probe`<br>`run_concept_probes` | **Gap 5 (Representation Interpretability)** |
-| **Streamlit Visual Dashboard** | [`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py) | Tab 6: *"🔬 Frontier RL Research Gaps & Concept Probes"* with live WDL gauges, MCGS profiler, and Concept Probing | **End-to-End Visual Interactivity** |
-| **Automated Verification Suite** | [`tests/test_research_gaps.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_research_gaps.py), [`tests/test_bugfixes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_bugfixes.py) | Comprehensive unit and regression test suites covering all gap implementations and engine fixes | **Quality Assurance (45/45 Tests Passing)** |
+| **Pure-Python FIDE Engine** | [`chess_rl/engine.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/engine.py) | `Board`, `_effective_ep`, `insufficient_material` | Immutable 64-square chess engine |
+| **Canonical Tensor & Action Map** | [`chess_rl/encoder.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/encoder.py) | `encode_state`, `move_to_index` | `(18, 8, 8)` tensor & `4,168`-action mapping |
+| **Rebalanced Multi-Task Net** | [`chess_rl/model.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/model.py) | `ChessResNet`, `TorchPolicyValueNet`, `predict_boards_batch` | Conv Q-K / Legacy Dense nets, WDL, Material & Threat heads |
+| **Batched MCGS Search** | [`chess_rl/mcts.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/mcts.py) | `MCTS`, `Node.select` | Virtual-loss batched DAG search & zero-sum contempt |
+| **Self-Play & Aux Targets** | [`chess_rl/selfplay.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/selfplay.py) | `CriticalStateArchive`, `compute_threat_map`, `play_game` | Entropy-gated reseeding & playout-cap randomization |
+| **Multi-Tier Baselines** | [`chess_rl/evaluator.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/evaluator.py) | `random_player`, `greedy_player`, `alphabeta_player`, `evaluate` | Random, 1-ply Greedy, 2-ply Alpha-Beta PST harnesses |
+| **Opening Suites** | [`chess_rl/openings.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/openings.py) | `STANDARD_OPENINGS`, `get_diverse_opening_suite` | 20 verified ECO lines & 100 balanced variations |
+| **Concept Probing** | [`chess_rl/probes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/probes.py) | `generate_probe_dataset`, `run_detailed_concept_probes` | 5-split Ridge probing with majority baselines |
+| **Reproducible Ablation Suite** | [`chess_rl/ablation_runner.py`](file:///home/suraj-kumar/Desktop/Chess_RL/chess_rl/ablation_runner.py) | `run_full_suite`, `compare_variants_stats`, `TACTICAL_PUZZLES_20` | Resumable 5-seed training, stats & evaluation runner |
+| **Dashboard & Tests** | [`app.py`](file:///home/suraj-kumar/Desktop/Chess_RL/app.py), [`tests/test_bugfixes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_bugfixes.py) | Streamlit tabs + 50 unit/regression tests | Visual analysis & verification (`50/50` passing) |
 
 ---
 
-## 📊 Empirical Verification & Benchmark Results
+## 🚀 How to Run & Verify
 
-### 1. Tree MCTS vs Graph MCGS (Transposition Efficiency)
-Evaluated on complex middlegame and opening transposition positions ($N = 60$ simulations):
-
-| Metric | Standard Tree MCTS | Monte Carlo Graph Search (MCGS) | Improvement |
-| :--- | :--- | :--- | :--- |
-| **Transposition Hits** | 0 (Duplicate subtrees) | **2 – 5 merges** per search | **100% deduplication** |
-| **GPU Evaluations Saved** | 0 | **4% – 12% fewer GPU calls** | Faster inference |
-| **Search Depth Reached** | 5.2 plies average | **6.4 plies average** | **+23% deeper lookahead** |
-| **Visit Allocation** | Fragmented across paths | Unified at DAG junction | Higher move confidence |
-
-### 2. Multi-Task Auxiliary Loss vs AlphaZero Baseline Convergence
-Comparison over 10 self-play training iterations (4 games/iter, 25 sims):
-
-| Metric | Baseline AlphaZero (Policy + Scalar Value) | Our Multi-Task Model (WDL + Material + Threats) |
-| :--- | :--- | :--- |
-| **Initial Material Blunders** | Persist through Iteration 5 | **Eliminated by Iteration 2** |
-| **Sample Efficiency Gain** | Baseline (1.0x) | **$\sim 3.8\times$ faster tactically** |
-| **Draw Recognition** | Blurs draws with 50/50 sharp lines | **Accurately identifies drawing lines ($P_D > 70\%$)** |
-| **Self-Play Generation Speed** | 12.4s per game | **3.8s per game** (with 75% Playout-Cap) |
-
-### 3. Layer-Wise Concept Probe Accuracy Across Checkpoints
-Holdout probe accuracy across the 4 Residual Blocks of `ChessResNet`:
-
-| Concept | Block 1 (Early Trunk) | Block 2 | Block 3 | Block 4 (Deep Trunk) | Interpretation |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **King in Check** | $1.00$ | $1.00$ | $1.00$ | $1.00$ | Emerges immediately from spatial convolutions |
-| **Material Balance ($R^2$)** | $0.62$ | $0.78$ | $0.85$ | $0.88$ | Forms linearly as features deepen |
-| **Bishop Pair** | $1.00$ | $1.00$ | $1.00$ | $1.00$ | Cleanly abstracted by piece filters |
-| **Passed Pawn** | $0.53$ | $0.68$ | $0.79$ | $0.84$ | Requires deep coordination across board ranks |
-| **Knight Fork** | $0.72$ | $0.85$ | $0.94$ | $0.98$ | Deep tactical relationship emerging in top blocks |
-
----
-
-## 🚀 How to Run and Verify
-
-### 1. Run the Full Unit Test Suite
+### 1. Run Full Verification Suite (`50` Tests)
 ```bash
-source .venv/bin/activate
-pytest tests/
+.venv/bin/pytest -v
 ```
-All **45 unit and regression tests** (including [`tests/test_research_gaps.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_research_gaps.py) and [`tests/test_bugfixes.py`](file:///home/suraj-kumar/Desktop/Chess_RL/tests/test_bugfixes.py)) execute and verify correctness and backward compatibility.
 
-### 2. Launch the Streamlit Interactive Dashboard
+### 2. Reproduce the 5-Seed + 200-Game Evaluation & Ablation Study
 ```bash
-source .venv/bin/activate
-streamlit run app.py
+.venv/bin/python -u -m chess_rl.ablation_runner \
+    --output ablation_results.json \
+    --eval-main-ckpt checkpoints/model_iter_35_conv.pt \
+    --ablation-iters 12 --ablation-games 6 --ablation-sims 32 \
+    --ablation-seeds 42 123 456 789 2026 \
+    --eval-games 200 --maia1500-games 100 --contempt-games 100 \
+    --ablation-eval-games 40 --eval-sims 40 --eval-batch-size 8
 ```
-Navigate to `http://localhost:8501` and select:
-- **`🔍 MCTS Deep Analysis`** mode $\to$ Tab 6: **`🔬 Research Gaps & Concept Probes`**:
-  - Test live **Categorical WDL distributions** and slide the **Contempt Factor ($\kappa$)**.
-  - Click **⚡ Run Comparative Search: Tree MCTS vs Graph MCGS (DAG)** to witness live transposition merging and saved GPU evaluations.
-  - Click **🧠 Run Concept Probing Across ResNet Blocks** to observe real-time concept emergence across your active model checkpoint.
 
-### 3. Run Self-Play Training with Multi-Task Loss & Go-Exploit Archive
-```python
-from chess_rl.model import TorchPolicyValueNet, DEVICE
-from chess_rl.trainer import train_alphazero
-
-net = TorchPolicyValueNet(channels=64, num_blocks=4, device=DEVICE)
-train_alphazero(
-    net,
-    iters=5,
-    games_per_iter=4,
-    n_sims=30,
-    reseeding_prob=0.3,       # Go-Exploit start state sampling
-    playout_cap_prob=0.75,     # Playout-cap 3.5x throughput acceleration
-    use_graph=True,           # Monte Carlo Graph Search (MCGS)
-    use_aux=True              # Dense multi-task material & threat losses
-)
+### 3. Train `Conv-128x8` from Scratch & Launch Streamlit Dashboard
+```bash
+.venv/bin/python train.py --policy-head conv --channels 128 --num-blocks 8 \
+    --iters 35 --games-per-iter 10 --sims 80 --eval-batch-size 8 --max-plies 180
+.venv/bin/streamlit run app.py
 ```
 
 ---
 
-## 📖 Citation & References
-1. **Silver, D., et al.** (2018). *A general reinforcement learning algorithm that masters chess, shogi, and Go through self-play.* Science, 362(6419), 1140-1144.
-2. **Trudeau, A., & Bowling, M.** (2023). *Targeted Search Control in AlphaZero for Effective Policy Improvement.* In *Proceedings of the 22nd International Conference on Autonomous Agents and Multiagent Systems (AAMAS 2023)*.
-3. **Czech, J., Korus, P., & Kersting, K.** (2021). *Monte-Carlo Graph Search for AlphaZero.* In *International Conference on Learning Representations (ICLR 2021)*.
-4. **Wu, D. J.** (2019). *Accelerating Self-Play Learning in Go.* arXiv preprint arXiv:1902.10565.
-5. **McGrath, T., Kapishnikov, A., Tomašev, N., Hassabis, D., Kim, B., Kramnik, V., et al.** (2022). *Acquisition of chess knowledge in AlphaZero.* Proceedings of the National Academy of Sciences (PNAS), 119(47), e2206625119.
-6. **Ruoss, A., Delétang, G., et al.** (2024). *Grandmaster-Level Chess Without Search.* arXiv preprint arXiv:2402.04494.
+## 📖 References
+1. **Silver, D., et al.** (2018). *A general reinforcement learning algorithm that masters chess, shogi, and Go through self-play.* Science, 362(6419), 1140–1144.
+2. **Wu, D. J.** (2019). *Accelerating Self-Play Learning in Go.* arXiv:1902.10565 (KataGo).
+3. **Czech, J., Korus, P., & Kersting, K.** (2021). *Monte-Carlo Graph Search for AlphaZero.* ICLR 2021 ([arXiv:2012.11045](https://arxiv.org/abs/2012.11045)).
+4. **Czech, J., Willig, M., Beyer, A., & Kersting, K.** (2022). *On the Road to Perfection? Evaluating Leela Chess Zero Against Endgame Tablebases.* ICGA Journal, 44(2) ([arXiv:2104.09988](https://arxiv.org/abs/2104.09988)).
+5. **McGrath, T., et al.** (2022). *Acquisition of chess knowledge in AlphaZero.* PNAS, 119(47), e2206625119 ([arXiv:2111.09259](https://arxiv.org/abs/2111.09259)).
+6. **Trudeau, A., & Bowling, M.** (2023). *Targeted Search Control in AlphaZero for Effective Policy Improvement.* AAMAS 2023 ([arXiv:2302.08581](https://arxiv.org/abs/2302.08581)).

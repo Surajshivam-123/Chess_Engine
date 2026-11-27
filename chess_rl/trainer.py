@@ -92,6 +92,9 @@ def train_alphazero(
     use_aux=True,
     save_freq=1,
     tag="new",
+    max_plies=120,
+    contempt=0.0,
+    eval_batch_size=1,
 ):
     """
     Executes the AlphaZero self-play reinforcement learning loop with research gap enhancements.
@@ -164,6 +167,8 @@ def train_alphazero(
 
     ext = ".pt" if HAS_TORCH else ".npz"
     tag_suffix = f"_{tag}" if tag else ""
+    history_log = []
+    t_run_start = time.time()
 
     for it in range(start_iter, end_iter + 1):
         t0 = time.time()
@@ -177,13 +182,15 @@ def train_alphazero(
             samples, info = play_game(
                 net,
                 n_sims=n_sims,
-                max_plies=120,
+                max_plies=max_plies,
                 rng=rng,
                 archive=archive,
                 reseeding_prob=reseeding_prob,
                 playout_cap_prob=playout_cap_prob,
                 use_graph=use_graph,
+                contempt=contempt,
                 collect_aux=use_aux,
+                eval_batch_size=eval_batch_size,
             )
             buffer.extend(samples)
             outcomes[info["result"]] += 1
@@ -191,6 +198,7 @@ def train_alphazero(
 
         # Maintain sliding window replay buffer
         buffer = buffer[-buffer_size:]
+        t_selfplay = time.time() - t0
 
         # ---------------------------------------------------------------------
         # 2. Minibatch Optimization on GPU with Multi-Task Loss
@@ -228,11 +236,25 @@ def train_alphazero(
         # ---------------------------------------------------------------------
         # 3. Periodic Evaluation vs Baseline Bots
         # ---------------------------------------------------------------------
+        eval_record = None
         if it % eval_every == 0 or it == end_iter:
-            me = net_player(net, n_sims=n_sims, rng=rng, use_graph=use_graph)
-            rw, rd, rl = evaluate(me, random_player(rng), games=2)
-            gw, gd, gl = evaluate(me, greedy_player(rng), games=2)
+            me = net_player(net, n_sims=n_sims, rng=rng, use_graph=use_graph, contempt=contempt, eval_batch_size=eval_batch_size)
+            rw, rd, rl = evaluate(me, random_player(rng), games=2, max_plies=max_plies)
+            gw, gd, gl = evaluate(me, greedy_player(rng), games=2, max_plies=max_plies)
+            eval_record = {"random": [rw, rd, rl], "greedy": [gw, gd, gl]}
             print(f"   --> Eval vs Random: +{rw} ={rd} -{rl} | vs Greedy: +{gw} ={gd} -{gl}")
+
+        history_log.append({
+            "iteration": it,
+            "outcomes": dict(outcomes),
+            "avg_plies": plies / max(1, games_per_iter),
+            "buffer_size": len(buffer),
+            "policy_loss": float(pl),
+            "value_loss": float(vl),
+            "selfplay_sec": round(t_selfplay, 3),
+            "iter_sec": round(t_total, 3),
+            "eval": eval_record,
+        })
 
         # ---------------------------------------------------------------------
         # 4. Checkpoint Model Weights
@@ -252,6 +274,12 @@ def train_alphazero(
 
     print("-" * 80)
     print(f"Training Complete! Latest model saved to {checkpoint_dir}/model_iter_{end_iter}{tag_suffix}{ext}")
+    return {
+        "start_iter": start_iter,
+        "end_iter": end_iter,
+        "total_wall_sec": round(time.time() - t_run_start, 3),
+        "history": history_log,
+    }
 
 
 def parse_args():
@@ -280,6 +308,10 @@ def parse_args():
     parser.add_argument("--no-aux", action="store_true", help="Disable dense auxiliary multi-task heads (material & threat)")
     parser.add_argument("--channels", type=int, default=64, help="ResNet feature trunk channels (default: 64)")
     parser.add_argument("--num-blocks", type=int, default=4, help="Number of Residual Blocks in ResNet trunk (default: 4)")
+    parser.add_argument("--policy-head", type=str, default="dense", choices=["dense", "conv"], help="Policy head architecture: 'dense' or spatial 'conv' (default: dense)")
+    parser.add_argument("--max-plies", type=int, default=120, help="Maximum plies per self-play game before adjudication (default: 120)")
+    parser.add_argument("--contempt", type=float, default=0.0, help="Zero-sum draw contempt factor during MCTS (default: 0.0)")
+    parser.add_argument("--eval-batch-size", type=int, default=1, help="MCTS leaf evaluation batch size (default: 1)")
     return parser.parse_args()
 
 
@@ -288,7 +320,13 @@ def main():
     from chess_rl.model import TorchPolicyValueNet
 
     args = parse_args()
-    net = TorchPolicyValueNet(channels=args.channels, num_blocks=args.num_blocks, lr=args.lr, device=DEVICE)
+    net = TorchPolicyValueNet(
+        channels=args.channels,
+        num_blocks=args.num_blocks,
+        lr=args.lr,
+        device=DEVICE,
+        policy_head=args.policy_head,
+    )
     train_alphazero(
         net=net,
         iters=args.iters,
@@ -310,6 +348,9 @@ def main():
         use_aux=not args.no_aux,
         save_freq=args.save_freq,
         tag=args.tag,
+        max_plies=args.max_plies,
+        contempt=args.contempt,
+        eval_batch_size=args.eval_batch_size,
     )
 
 
